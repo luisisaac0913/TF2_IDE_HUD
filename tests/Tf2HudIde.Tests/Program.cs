@@ -1,0 +1,504 @@
+using System.Diagnostics;
+using Tf2HudIde.Core.Ai;
+using Tf2HudIde.Core.Assets;
+using Tf2HudIde.Core.Editing;
+using Tf2HudIde.Core.Layout;
+using Tf2HudIde.Core.Packaging;
+using Tf2HudIde.Core.Presets;
+using Tf2HudIde.Core.Projects;
+using Tf2HudIde.Core.Scheme;
+using Tf2HudIde.Core.Vdf;
+
+namespace Tf2HudIde.Tests;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+
+    public static int Main()
+    {
+        var templateRoot = Path.GetFullPath(@"c:\Users\luisi\Downloads\tf2-hud-ide\templates\toonhud-base");
+        Assert(Directory.Exists(templateRoot), $"Template root exists: {templateRoot}");
+
+        RunSuite("VdfRoundTripTests (311 .res + .vdf + animations)", () => TestVdfRoundTrip(templateRoot));
+        RunSuite("VdfSurgicalEditTests (preserve comments & conditionals)", () => TestSurgicalEdits(templateRoot));
+        RunSuite("SchemeAndGuideTests (#base, G_* tokens, crosshairs, diff)", () => TestSchemeAndGuide(templateRoot));
+        RunSuite("VguiSolverTests (480p math, minmode, #base, pin_to_sibling)", () => TestVguiSolver(templateRoot));
+        RunSuite("ProjectManagerTests (Start Hub, info.vdf naming, Basic vs Advanced)", () => TestProjectManager(templateRoot));
+        RunSuite("UndoStackTests (per-file Undo/Redo)", TestUndoStack);
+        RunSuite("VtfDecoderTests (DXT5 64x64 & 128x128)", () => TestVtfDecoder(templateRoot));
+        RunSuite("ExporterAndPresetsTests (ZIP, Diff, Presets lossless)", () => TestExporterAndPresets(templateRoot));
+        RunSuite("HudGroupingAndCompositeTests (Shadow group move, font+box scale, composite HUD)", () => TestHudGroupingAndComposite(templateRoot));
+        RunSuite("StudioV3AndAiActionsTests (Palettes, .ttf fonts, single restore, overlaps, AI BYOK)", () => TestStudioV3AndAiActions(templateRoot));
+
+        Console.WriteLine();
+        Console.WriteLine($"TOTAL: {_passed} passed, {_failed} failed.");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static void TestVdfRoundTrip(string root)
+    {
+        var resFiles = Directory.GetFiles(root, "*.res", SearchOption.AllDirectories)
+            .Concat(Directory.GetFiles(root, "*.vdf", SearchOption.TopDirectoryOnly))
+            .ToList();
+
+        Assert(resFiles.Count >= 311, $"Expected >= 311 .res/.vdf files, found {resFiles.Count}");
+
+        int exactMatches = 0;
+        foreach (var file in resFiles)
+        {
+            var bytes = File.ReadAllBytes(file);
+            var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            var original = hasBom
+                ? System.Text.Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3)
+                : System.Text.Encoding.UTF8.GetString(bytes);
+
+            var doc = VdfParser.ParseFile(file);
+            var serialized = doc.ToText();
+
+            if (!string.Equals(original, serialized, StringComparison.Ordinal))
+            {
+                int diffIdx = FirstDiffIndex(original, serialized);
+                Assert(false, $"Round-trip mismatch in {Path.GetRelativePath(root, file)} at char {diffIdx}: " +
+                              $"orig='{Excerpt(original, diffIdx)}' vs ser='{Excerpt(serialized, diffIdx)}'");
+            }
+            else
+            {
+                exactMatches++;
+            }
+        }
+        Console.WriteLine($"  Exact VDF round-trip verified on {exactMatches}/{resFiles.Count} files.");
+
+        var animPath = Path.Combine(root, "scripts", "toonhudanimations.txt");
+        var animOrig = File.ReadAllText(animPath);
+        var animDoc = HudAnimationsParser.ParseFile(animPath);
+        Assert(animDoc.Events.Count >= 10, $"Expected >= 10 animation events, got {animDoc.Events.Count}");
+        Assert(string.Equals(animOrig, animDoc.ToText(), StringComparison.Ordinal),
+            "Exact round-trip failed for toonhudanimations.txt");
+        Console.WriteLine($"  Exact animation round-trip verified ({animDoc.Events.Count} events).");
+    }
+
+    private static void TestSurgicalEdits(string root)
+    {
+        var healthPath = Path.Combine(root, "resource", "ui", "hudplayerhealth.res");
+        var doc = VdfParser.ParseFile(healthPath);
+        var xh1 = doc.PrimarySection?.FindSection("Crosshair1");
+        Assert(xh1 != null, "Crosshair1 section exists");
+        xh1!.SetOrAddProperty("wide", "36");
+        var updated = doc.ToText();
+        Assert(updated.Contains("\"36\" // Crosshair1 size", StringComparison.Ordinal),
+            "Inline comment '// Crosshair1 size' preserved after surgical edit");
+
+        // Verify G_PlayerStatusHealthValue position edit round-trips cleanly
+        var healthVal = doc.PrimarySection?.FindSection("G_PlayerStatusHealthValue");
+        Assert(healthVal != null, "G_PlayerStatusHealthValue exists");
+        healthVal!.SetOrAddProperty("xpos", "c-100");
+        healthVal.SetOrAddProperty("ypos", "r140");
+        var reparsed = VdfParser.Parse(doc.ToText(), healthPath);
+        var reparsedVal = reparsed.PrimarySection?.FindSection("G_PlayerStatusHealthValue");
+        Assert(reparsedVal?.GetValue("xpos") == "c-100" && reparsedVal?.GetValue("ypos") == "r140",
+            "G_PlayerStatusHealthValue position persisted after reparse");
+
+        var fontsPath = Path.Combine(root, "resource", "clientscheme_fonts.res");
+        var fontsDoc = VdfParser.ParseFile(fontsPath);
+        var slash = fontsDoc.PrimarySection?.FindSection("Fonts")?.FindSection("G_Slash")?.FindSection("1");
+        Assert(slash != null, "G_Slash/1 exists");
+        var winTall = slash!.GetValue("tall", false, "WINDOWS");
+        var posixTall = slash.GetValue("tall", false, "POSIX");
+        Assert(winTall == "23", $"Expected WINDOWS tall=23, got {winTall}");
+        Assert(posixTall == "37", $"Expected POSIX tall=37, got {posixTall}");
+    }
+
+    private static void TestSchemeAndGuide(string root)
+    {
+        var scheme = SchemeIndexer.Build(root);
+        Assert(scheme.Colors.ContainsKey("G_Highlight"), "Indexed G_Highlight color");
+        Assert(scheme.Colors.ContainsKey("G_HealthValue"), "Indexed G_HealthValue color");
+        Assert(scheme.Fonts.ContainsKey("G_MenuArrowBig"), "Indexed G_MenuArrowBig font");
+        Assert(scheme.Borders.ContainsKey("G_HealthBorder"), "Indexed G_HealthBorder border");
+        Assert(scheme.CustomFontFiles.Count == 11, $"Expected 11 .ttf files, got {scheme.CustomFontFiles.Count}");
+
+        var tempProj = Path.Combine(Path.GetTempPath(), "tf2hud_test_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            Tf2HudIde.Core.Bridge.Tf2CustomDeployer.CopyTemplateToWorkspace(root, tempProj);
+            var guide = new HudGuideService(root);
+            Assert(!guide.IsFileModifiedVsBase(tempProj, "resource/clientscheme_colors.res"),
+                "Fresh copy should have zero diff vs base");
+
+            var colors = guide.ExtractToonColorTokens(tempProj);
+            Assert(colors.Count > 20, $"Extracted {colors.Count} G_* tokens");
+
+            var crosshairs = guide.ExtractCrosshairTokens(tempProj);
+            Assert(crosshairs.Count == 3, $"Expected 3 crosshairs, got {crosshairs.Count}");
+
+            // Modify a color and verify diff + restore
+            var colorsFile = Path.Combine(tempProj, "resource", "clientscheme_colors.res");
+            var doc = VdfParser.ParseFile(colorsFile);
+            doc.PrimarySection!.FindSection("Colors")!.SetOrAddProperty("G_Highlight", "0 255 0 255");
+            File.WriteAllText(colorsFile, doc.ToText());
+
+            Assert(guide.IsFileModifiedVsBase(tempProj, "resource/clientscheme_colors.res"),
+                "Modified colors file detected vs base");
+            Assert(guide.RestoreFileFromBase(tempProj, "resource/clientscheme_colors.res"),
+                "RestoreFileFromBase succeeded");
+            Assert(!guide.IsFileModifiedVsBase(tempProj, "resource/clientscheme_colors.res"),
+                "Restored file matches base again");
+        }
+        finally
+        {
+            if (Directory.Exists(tempProj)) Directory.Delete(tempProj, recursive: true);
+        }
+    }
+
+    private static void TestVguiSolver(string root)
+    {
+        // Unit math checks
+        double vw169 = VguiLayoutSolver.GetVirtualWidth(16.0 / 9.0);
+        Assert(Math.Abs(vw169 - 853.3333) < 0.1, $"16:9 virtual width ~853.33, got {vw169}");
+        Assert(Math.Abs(VguiLayoutSolver.ResolveAxisPos("cs-0.5", 800, 24, 0) - 388) < 0.01, "cs-0.5 math");
+        Assert(Math.Abs(VguiLayoutSolver.ResolveAxisSize("f0", 800, 0) - 800) < 0.01, "f0 math");
+        Assert(Math.Abs(VguiLayoutSolver.ResolveAxisPos("c-4", 800, 8, 0) - 396) < 0.01, "c-4 math");
+
+        // Solve HudPlayerHealth.res
+        var healthDoc = VdfParser.ParseFile(Path.Combine(root, "resource", "ui", "hudplayerhealth.res"));
+        var boxes = VguiLayoutSolver.SolveDocument(root, healthDoc, 16.0 / 9.0, minmode: false);
+        var xh1 = boxes.FirstOrDefault(b => b.SectionKey == "Crosshair1");
+        Assert(xh1 != null && !xh1.Visible, "Crosshair1 solved and initially hidden");
+        var hit = boxes.FirstOrDefault(b => b.SectionKey == "Hitmarker");
+        Assert(hit != null && Math.Abs(hit.X - (vw169 / 2.0 - 4.0)) < 0.1, "Hitmarker c-4 solved accurately");
+
+        // Solve #base inheritance (cleaver meter inherits HudItemEffectMeter.res)
+        var cleaverDoc = VdfParser.ParseFile(Path.Combine(root, "resource", "ui", "huditemeffectmeter_cleaver.res"));
+        var cleaverBoxes = VguiLayoutSolver.SolveDocument(root, cleaverDoc);
+        Assert(cleaverBoxes.Any(b => b.IsInheritedFromBase), "Inherited #base controls detected in cleaver meter");
+
+        // Solve pin_to_sibling
+        var loadoutDoc = VdfParser.ParseFile(Path.Combine(root, "resource", "ui", "charinfoloadoutsubpanel.res"));
+        var loadoutBoxes = VguiLayoutSolver.SolveDocument(root, loadoutDoc);
+        Assert(loadoutBoxes.Any(b => !string.IsNullOrEmpty(b.PinToSibling)), "pin_to_sibling resolved in loadout panel");
+    }
+
+    private static void TestProjectManager(string root)
+    {
+        var tempIde = Path.Combine(Path.GetTempPath(), "tf2ide_mgr_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            Directory.CreateDirectory(tempIde);
+            var mgr = new HudProjectManager(tempIde);
+            var dest = Path.Combine(tempIde, "projects", "MiHudDePrueba");
+
+            var (ok, _, rec) = mgr.CreateNewHudProject(root, dest, "MiHudDePrueba", HudEditorMode.BasicVisual);
+            Assert(ok && rec != null, "CreateNewHudProject succeeded");
+            Assert(rec!.Mode == HudEditorMode.BasicVisual, "Saved mode is BasicVisual");
+
+            var infoDoc = VdfParser.ParseFile(Path.Combine(dest, "info.vdf"));
+            Assert(infoDoc.PrimarySection?.Key == "MiHudDePrueba", "info.vdf updated with new HUD name");
+            Assert(infoDoc.PrimarySection?.GetValue("ui_version") == "3", "ui_version 3 preserved in info.vdf");
+
+            var recent = mgr.LoadRecentProjects();
+            Assert(recent.Count == 1 && recent[0].Name == "MiHudDePrueba", "Recent projects persisted");
+
+            mgr.SetProjectMode(dest, HudEditorMode.AdvancedCode);
+            Assert(mgr.GetProjectMode(dest) == HudEditorMode.AdvancedCode, "Project mode switched and persisted");
+        }
+        finally
+        {
+            if (Directory.Exists(tempIde)) Directory.Delete(tempIde, recursive: true);
+        }
+    }
+
+    private static void TestUndoStack()
+    {
+        var stack = new DocumentUndoStack();
+        var file = "c:\\fake\\hudplayerhealth.res";
+        stack.EnsureInitialized(file, "v0");
+        Assert(!stack.CanUndo(file), "Cannot undo initially");
+
+        stack.PushSnapshot(file, "v1");
+        stack.PushSnapshot(file, "v2");
+        Assert(stack.CanUndo(file), "Can undo after pushing snapshots");
+        Assert(stack.Undo(file, "v2") == "v1", "Undo returns v1");
+        Assert(stack.Undo(file, "v1") == "v0", "Undo returns v0");
+        Assert(stack.Redo(file, "v0") == "v1", "Redo returns v1");
+    }
+
+    private static void TestVtfDecoder(string root)
+    {
+        var xhair = Path.Combine(root, "materials", "vgui", "replay", "thumbnails", "xhairs", "xhair1.vtf");
+        var img1 = VtfDecoder.DecodeFile(xhair);
+        Assert(img1 != null, "Decoded xhair1.vtf");
+        Assert(img1!.Width == 64 && img1.Height == 64, $"xhair1.vtf 64x64, got {img1.Width}x{img1.Height}");
+        Assert(img1.Bgra32Pixels.Length == 64 * 64 * 4, "xhair1.vtf pixel buffer length matches BGRA32");
+
+        var hit = Path.Combine(root, "materials", "vgui", "replay", "thumbnails", "hitmarker_red.vtf");
+        var img2 = VtfDecoder.DecodeFile(hit);
+        Assert(img2 != null && img2.Width == 128 && img2.Height == 128, "Decoded hitmarker_red.vtf 128x128");
+    }
+
+    private static void TestExporterAndPresets(string root)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "tf2exp_" + Guid.NewGuid().ToString("N")[..8]);
+        var zipPath = Path.Combine(Path.GetTempPath(), "tf2exp_" + Guid.NewGuid().ToString("N")[..8] + ".zip");
+        try
+        {
+            var mgr = new HudProjectManager(tempDir);
+            var proj = Path.Combine(tempDir, "TestHud");
+            mgr.CreateNewHudProject(root, proj, "TestHud", HudEditorMode.BasicVisual);
+
+            var msg = HudLayoutPresets.ApplyPreset(proj, HudPresetKind.CompetitiveCentered);
+            Assert(msg.Contains("Competitivo"), "Preset applied message");
+
+            var healthText = File.ReadAllText(Path.Combine(proj, "resource", "ui", "hudplayerhealth.res"));
+            Assert(healthText.Contains("\"c-195\""), "Competitive preset updated xpos");
+            Assert(healthText.Contains("// Crosshair1 size"), "Preset preserved inline VDF comments");
+
+            var baseText = File.ReadAllText(Path.Combine(root, "resource", "ui", "hudplayerhealth.res"));
+            var diff = HudExporter.ComputeLineDiff(baseText, healthText);
+            Assert(diff.Any(d => d.Kind == DiffLineKind.Added), "Diff detected added lines");
+
+            var (ok, count, _) = HudExporter.ExportToZip(proj, zipPath);
+            Assert(ok && count >= 490 && File.Exists(zipPath), $"Exported {count} files to ZIP");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+            if (File.Exists(zipPath)) File.Delete(zipPath);
+        }
+    }
+
+    private static void TestHudGroupingAndComposite(string root)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "tf2grp_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var mgr = new HudProjectManager(tempDir);
+            var proj = Path.Combine(tempDir, "GrpHud");
+            mgr.CreateNewHudProject(root, proj, "GrpHud", HudEditorMode.BasicVisual);
+
+            var healthPath = Path.Combine(proj, "resource", "ui", "hudplayerhealth.res");
+            var doc = VdfParser.ParseFile(healthPath);
+            var rootSec = doc.PrimarySection!;
+
+            var group = HudControlGrouping.FindLinkedGroupKeys(rootSec, "G_PlayerStatusHealthValue");
+            Assert(group.Contains("G_PlayerStatusHealthValue") && group.Contains("G_PlayerStatusHealthValueShadow"),
+                "Group includes G_PlayerStatusHealthValue and G_PlayerStatusHealthValueShadow");
+            Assert(HudControlGrouping.FindPrimaryControlKey(rootSec, "G_PlayerStatusHealthValueShadow") == "G_PlayerStatusHealthValue",
+                "Clicking shadow resolves back to primary control");
+
+            double vw = VguiLayoutSolver.GetVirtualWidth(16.0 / 9.0);
+            HudControlGrouping.MoveControlGroup(rootSec, "G_PlayerStatusHealthValue", 20, -10, vw, 480, false);
+            Assert(rootSec.FindSection("G_PlayerStatusHealthValue")?.GetValue("xpos") == "c-204", "Primary xpos shifted by +20");
+            Assert(rootSec.FindSection("G_PlayerStatusHealthValueShadow")?.GetValue("xpos") == "c-202", "Shadow xpos shifted by +20 preserving +2px offset");
+
+            HudControlGrouping.ScaleControlGroupAndFont(proj, rootSec, "G_PlayerStatusHealthValue", 1.2, vw, 480, false);
+            Assert(rootSec.FindSection("G_PlayerStatusHealthValue")?.GetValue("wide") == "149", "Primary wide scaled by 1.2x");
+            Assert(rootSec.FindSection("G_PlayerStatusHealthValueShadow")?.GetValue("wide") == "149", "Shadow wide scaled by 1.2x");
+
+            var composite = VguiLayoutSolver.SolveCompositeHud(proj, 16.0 / 9.0, false);
+            Assert(composite.Any(b => b.SectionKey == "G_PlayerStatusHealthValue" && b.SourceFilePath != null),
+                "Composite HUD includes health with SourceFilePath");
+            Assert(composite.Any(b => b.SectionKey == "AmmoInClip" && b.SourceFilePath != null),
+                "Composite HUD includes ammo with SourceFilePath");
+            Assert(composite.Any(b => b.SectionKey == "DamageAccountValue"),
+                "Composite HUD includes DamageAccountValue");
+            Assert(composite.Any(b => b.SectionKey == "HudDeathNotice"),
+                "Composite HUD includes HudDeathNotice (Killfeed)");
+            Assert(!composite.Any(b => b.SectionKey == "IndividualChargesLabel" || b.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase)),
+                "Composite HUD omits noisy Vaccinator/Crosshair overlays");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private static void TestStudioV3AndAiActions(string root)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "tf2v3_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var mgr = new HudProjectManager(tempDir);
+            var proj = Path.Combine(tempDir, "StudioV3Hud");
+            mgr.CreateNewHudProject(root, proj, "StudioV3Hud", HudEditorMode.BasicVisual);
+
+            // 1. Palettes + Export/Import JSON theme
+            var palMsg = HudThemePresets.ApplyColorPalette(proj, HudColorPaletteKind.CyberNeon);
+            Assert(palMsg.Contains("Cyber", StringComparison.OrdinalIgnoreCase), "Applied CyberNeon palette");
+            var scheme = SchemeIndexer.Build(proj);
+            Assert(scheme.Colors["G_Highlight"].R == 217 && scheme.Colors["G_Highlight"].G == 70, "CyberNeon updated G_Highlight");
+
+            var themeJson = Path.Combine(tempDir, "my-theme.json");
+            HudThemePresets.ExportThemeJson(proj, themeJson, "CyberTest");
+            Assert(File.Exists(themeJson), "Exported lightweight theme JSON");
+
+            // 2. Fonts service + custom TTF import
+            int fontSlots = HudFontService.SetPrimaryHudFont(proj, "Montserrat");
+            Assert(fontSlots > 0 && string.Equals(HudFontService.GetCurrentPrimaryFont(proj), "Montserrat", StringComparison.OrdinalIgnoreCase),
+                "SetPrimaryHudFont updated Primary font entries");
+
+            var dummyTtf = Path.Combine(tempDir, "MyArenaFont.ttf");
+            File.WriteAllBytes(dummyTtf, [0, 1, 0, 0]);
+            var (relTtf, _) = HudFontService.ImportAndApplyCustomTtf(proj, dummyTtf, "MyArenaFont");
+            Assert(relTtf == "resource/fonts/MyArenaFont.ttf" && File.Exists(Path.Combine(proj, "resource", "fonts", "MyArenaFont.ttf")),
+                "Copied custom .ttf to resource/fonts/");
+            var fontsText = File.ReadAllText(Path.Combine(proj, "resource", "clientscheme_fonts.res"));
+            Assert(fontsText.Contains("resource/fonts/MyArenaFont.ttf", StringComparison.Ordinal),
+                "Registered custom font in CustomFontFiles");
+
+            // Import previous theme JSON back -> restores Komika Axis + CyberNeon G_Highlight
+            HudThemePresets.ImportThemeJson(proj, themeJson);
+            Assert(string.Equals(HudFontService.GetCurrentPrimaryFont(proj), "Komika Axis", StringComparison.OrdinalIgnoreCase),
+                "Theme JSON import restored Komika Axis");
+
+            // 3. Single control restore leaves sibling controls untouched
+            var healthPath = Path.Combine(proj, "resource", "ui", "hudplayerhealth.res");
+            var hDoc = VdfParser.ParseFile(healthPath);
+            hDoc.PrimarySection!.FindSection("G_PlayerStatusHealthValue")!.SetOrAddProperty("xpos", "c+50");
+            hDoc.PrimarySection.FindSection("PlayerStatusHealthImage")!.SetOrAddProperty("xpos", "300");
+            File.WriteAllText(healthPath, hDoc.ToText());
+
+            int restored = HudControlGrouping.RestoreSingleControlFromBase(root, proj, "resource/ui/hudplayerhealth.res", "G_PlayerStatusHealthValue");
+            Assert(restored >= 1, "RestoreSingleControlFromBase restored at least primary control");
+            var afterDoc = VdfParser.ParseFile(healthPath);
+            Assert(afterDoc.PrimarySection!.FindSection("G_PlayerStatusHealthValue")!.GetValue("xpos") != "c+50",
+                "Restored G_PlayerStatusHealthValue to base xpos");
+            Assert(afterDoc.PrimarySection.FindSection("PlayerStatusHealthImage")!.GetValue("xpos") == "300",
+                "Unrelated PlayerStatusHealthImage kept custom xpos");
+
+            // 4. Overlap & out-of-bounds detection
+            var boxA = new SolvedControlBox("HealthBox", "HealthBox", "CExLabel", 100, 100, 80, 40, 1, true, true, 255, null, null, null, null, null, null, null, null, false, 1, [], "a.res");
+            var boxB = new SolvedControlBox("AmmoBox", "AmmoBox", "CExLabel", 130, 110, 80, 40, 1, true, true, 255, null, null, null, null, null, null, null, null, false, 1, [], "b.res");
+            var boxOff = new SolvedControlBox("OffBox", "OffBox", "CExLabel", -40, 100, 40, 20, 1, true, true, 255, null, null, null, null, null, null, null, null, false, 1, [], "c.res");
+            var flagged = VguiLayoutSolver.DetectOverlapsAndOutOfBounds([boxA, boxB, boxOff], 853, 480);
+            Assert(flagged.Contains("HealthBox") && flagged.Contains("AmmoBox") && flagged.Contains("OffBox"),
+                "Detected overlapping boxes across files and out-of-bounds control");
+
+            // 5. AI Config Store + Action Parser + Safe Executor
+            var cfgPath = Path.Combine(tempDir, "ai-config.json");
+            var store = new AiConfigStore(cfgPath);
+            store.Save(new AiSettings(AiProviderKind.OpenAiCompatible, "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", "sk-test-secret", true));
+            var loadedCfg = store.Load();
+            Assert(loadedCfg.ApiKey == "sk-test-secret" && loadedCfg.AutoApplyActions, "AiConfigStore round-tripped settings outside HUD dir");
+            Assert(!Directory.GetFiles(proj, "*ai-config*", SearchOption.AllDirectories).Any(), "No AI config inside HUD folder");
+
+            var sampleReply = """
+                Ajustando el HUD ahora:
+                ```hud-actions
+                [
+                  { "type": "set_color_token", "colorToken": "G_Highlight", "rgba": "10 20 30 255", "summary": "Color [test]" },
+                  { "type": "set_control_property", "targetFile": "../../outside.res", "controlKey": "Bad", "propertyKey": "xpos", "propertyValue": "0" },
+                  { "type": "move_group", "targetFile": "resource/ui/hudplayerhealth.res", "controlKey": "G_PlayerStatusHealthValue", "deltaX": 12, "deltaY": 0, "summary": "Mover +12" }
+                ]
+                ```
+                """;
+            var parsedActions = AiAssistantService.ParseProposedActions(sampleReply);
+            Assert(parsedActions.Count == 3 && parsedActions[0].Summary == "Color [test]",
+                "Parsed 3 proposed actions preserving brackets inside strings");
+            var execRes = AiHudActionExecutor.ExecuteActions(proj, parsedActions);
+            Assert(execRes.AppliedCount == 2, "Executed 2 safe actions and blocked path traversal");
+            Assert(SchemeIndexer.Build(proj).Colors["G_Highlight"].R == 10, "AI action updated G_Highlight");
+
+            bool rejectedInvalidScheme = false;
+            try
+            {
+                AiAssistantService.SendChatAsync(
+                    new AiSettings(AiProviderKind.OpenAiCompatible, "ftp://bad-host/api", "gpt-4o-mini", "sk-x"),
+                    [new AiChatTurn("user", "hola")],
+                    new AiHudContextSnapshot("h", "BasicVisual", "Todo el HUD", null, null, new Dictionary<string, string>(), null, null))
+                    .GetAwaiter().GetResult();
+            }
+            catch (InvalidOperationException)
+            {
+                rejectedInvalidScheme = true;
+            }
+            Assert(rejectedInvalidScheme, "Rejected non-HTTP(S) AI endpoint URL");
+
+            // 6. Gemini legacy 2.5-flash migration + 404 suggested-model fallback
+            var legacyCfg = Path.Combine(tempDir, "legacy-gemini.json");
+            var legacyStore = new AiConfigStore(legacyCfg);
+            legacyStore.Save(new AiSettings(AiProviderKind.GoogleGemini, "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", "AIza-test", false));
+            Assert(legacyStore.Load().ModelName == "gemini-3.8-flash", "Migrated deprecated gemini-2.5-flash to gemini-3.8-flash");
+
+            var fakeHandler = new FakeGeminiFallbackHandler();
+            using var fakeClient = new HttpClient(fakeHandler);
+            var fallbackResp = AiAssistantService.SendChatAsync(
+                new AiSettings(AiProviderKind.GoogleGemini, "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", "AIza-test"),
+                [new AiChatTurn("user", "hola")],
+                new AiHudContextSnapshot("h", "BasicVisual", "Todo el HUD", null, null, new Dictionary<string, string>(), null, null),
+                fakeClient).GetAwaiter().GetResult();
+            Assert(fallbackResp.ReplyText == "ok-3.8" && fakeHandler.CalledUrls.Any(u => u.Contains("gemini-3.8-flash", StringComparison.Ordinal)),
+                "Gemini 404 automatically retried using suggested gemini-3.8-flash");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private sealed class FakeGeminiFallbackHandler : HttpMessageHandler
+    {
+        public List<string> CalledUrls { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var url = request.RequestUri!.ToString();
+            CalledUrls.Add(url);
+            if (url.Contains("gemini-2.5-flash", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("{\"error\":{\"code\":404,\"message\":\"models/gemini-2.5-flash deprecated; use models/gemini-3.8-flash\"}}")
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok-3.8\"}]}}]}")
+            });
+        }
+    }
+
+    private static void RunSuite(string name, Action body)
+    {
+        Console.WriteLine($"[RUN] {name}");
+        try
+        {
+            body();
+            Console.WriteLine($"[PASS] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.WriteLine($"[FAIL] {name}: {ex.Message}");
+        }
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (condition)
+        {
+            _passed++;
+        }
+        else
+        {
+            _failed++;
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    private static int FirstDiffIndex(string a, string b)
+    {
+        int len = Math.Min(a.Length, b.Length);
+        for (int i = 0; i < len; i++)
+            if (a[i] != b[i]) return i;
+        return len;
+    }
+
+    private static string Excerpt(string s, int idx)
+    {
+        int start = Math.Max(0, idx - 15);
+        int len = Math.Min(35, s.Length - start);
+        return s.Substring(start, len).Replace("\r", "\\r").Replace("\n", "\\n");
+    }
+}

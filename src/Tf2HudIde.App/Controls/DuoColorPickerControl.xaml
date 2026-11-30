@@ -1,0 +1,77 @@
+<UserControl x:Class="Tf2HudIde.App.Controls.DuoColorPickerControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <Button x:Name="SwatchButton" Width="28" Height="28" Cursor="Hand" Click="SwatchButton_Click"
+                ToolTip="Abrir selector visual de color RGBA / Hex / Tokens">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="SwatchBox" CornerRadius="8"
+                            BorderBrush="{DynamicResource BorderBrushStrong}" BorderThickness="1.5,1.5,1.5,3"
+                            Background="{Binding SwatchBrush, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                </ControlTemplate>
+            </Button.Template>
+        </Button>
+
+        <Popup x:Name="PickerPopup" PlacementTarget="{Binding ElementName=SwatchButton}"
+               Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+            <Border Background="{DynamicResource BgSurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderBrushStrong}"
+                    BorderThickness="2,2,2,4" CornerRadius="14" Padding="14" Width="280">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="36"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="LargePreview" Width="32" Height="32" CornerRadius="9"
+                                BorderBrush="{DynamicResource BorderBrushStrong}" BorderThickness="1.5"/>
+                        <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="Selector de Color" FontWeight="ExtraBold" FontSize="12.5"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <TextBlock x:Name="RgbaPreviewLabel" Text="255 255 255 255" FontSize="11"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Margin="0,0,0,6">
+                        <DockPanel>
+                            <TextBlock Text="R" FontWeight="Bold" FontSize="11" Foreground="#FF4B4B" Width="16"/>
+                            <TextBlock x:Name="RValText" DockPanel.Dock="Right" Width="28" TextAlignment="Right" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <Slider x:Name="RSlider" Minimum="0" Maximum="255" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="Slider_ValueChanged"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,3,0,0">
+                            <TextBlock Text="G" FontWeight="Bold" FontSize="11" Foreground="#58CC02" Width="16"/>
+                            <TextBlock x:Name="GValText" DockPanel.Dock="Right" Width="28" TextAlignment="Right" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <Slider x:Name="GSlider" Minimum="0" Maximum="255" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="Slider_ValueChanged"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,3,0,0">
+                            <TextBlock Text="B" FontWeight="Bold" FontSize="11" Foreground="#1CB0F6" Width="16"/>
+                            <TextBlock x:Name="BValText" DockPanel.Dock="Right" Width="28" TextAlignment="Right" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <Slider x:Name="BSlider" Minimum="0" Maximum="255" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="Slider_ValueChanged"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,3,0,0">
+                            <TextBlock Text="A" FontWeight="Bold" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Width="16"/>
+                            <TextBlock x:Name="AValText" DockPanel.Dock="Right" Width="28" TextAlignment="Right" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <Slider x:Name="ASlider" Minimum="0" Maximum="255" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="Slider_ValueChanged"/>
+                        </DockPanel>
+                    </StackPanel>
+
+                    <TextBlock Text="Hex (#RRGGBBAA):" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    <TextBox x:Name="HexBox" Style="{StaticResource DuoInputBox}" Margin="0,3,0,8" TextChanged="HexBox_TextChanged"/>
+
+                    <TextBlock x:Name="TokensHeader" Text="Tokens G_* rápidos:" FontSize="10.5"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
+                    <WrapPanel x:Name="TokenChipsPanel" Margin="0,0,0,10"/>
+
+                    <Button Style="{StaticResource DuoGreenButton}" Padding="10,6" Click="ApplyColor_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconCheck}" Width="13" Height="13" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
+                            <TextBlock Text="Aplicar Color"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

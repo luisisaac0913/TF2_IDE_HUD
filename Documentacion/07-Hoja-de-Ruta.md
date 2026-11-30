@@ -1,0 +1,13 @@
+# 07 · Hoja de Ruta (Roadmap v2)
+
+Seguimiento oficial de los hitos de evolución del IDE:
+
+| Hito | Alcance | Estado |
+| :--- | :--- | :--- |
+| **Hito 0** | Sincronización automática de ramas del `TreeView` (`SyncExplorerSelection`), `TF2_IDE.ico` y actualización de documentación. | Completado |
+| **Hito 1** | Historial `Undo/Redo` (`Ctrl+Z` / `Ctrl+Y`) unificado (`DocumentUndoStack`) + `DuoColorPickerControl` (RGBA/Hex + tokens `G_*`). | Completado |
+| **Hito 2** | Decodificador binario `.VTF` (`DXT1`/`DXT3`/`DXT5`/`RGBA`) + `CrosshairPickerControl` en Tokens Rápidos y miniaturas en Wireframe. | Completado |
+| **Hito 3** | Carga de fuentes `.TTF` reales (`resource/fonts/*.ttf`) + modo `Mock In-Game` en el Wireframe 2D. | Completado |
+| **Hito 4** | Guías magnéticas (`Snap`), ajuste fino con teclado (`Flechas` / `Shift+Flechas`) y selector visual `pin_to_sibling`. | Completado |
+| **Hito 5** | Comparador Diff lado a lado (`DiffPreviewWindow`), exportador `.ZIP` listo para `tf/custom` (`HudExporter`) y presets de layout 1-clic (`HudLayoutPresets`). | Completado |
+| **Hito 6 (Studio v3)** | Simulador de estados (`Normal`, `Vida Crítica`, `Overheal`, `Über 100%`), Paletas 1-clic + Import/Export `.json`, Selector tipográfico `.ttf`, Zonas **Daño** (`huddamageaccount.res`) y **Killfeed** (`HudDeathNotice`), Mira central, Fondo de contraste, Detección de solapes, Restaurar 1 control y **Chat IA BYOK estilo VS Code** (`AiChatControl`). | Completado |

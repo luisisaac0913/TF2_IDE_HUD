@@ -1,0 +1,41 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Duolingo Dark (Midnight / Charcoal) -->
+    <SolidColorBrush x:Key="BgAppBrush" Color="#131F24"/>
+    <SolidColorBrush x:Key="BgSurfaceBrush" Color="#1B2A32"/>
+    <SolidColorBrush x:Key="BgSurfaceAltBrush" Color="#202F36"/>
+    <SolidColorBrush x:Key="BgEditorBrush" Color="#142127"/>
+    <SolidColorBrush x:Key="BgCanvasBrush" Color="#0E171B"/>
+    <SolidColorBrush x:Key="BgHoverBrush" Color="#263B45"/>
+    <SolidColorBrush x:Key="BgSelectedBrush" Color="#1A3A4A"/>
+
+    <SolidColorBrush x:Key="BorderBrushMain" Color="#37464F"/>
+    <SolidColorBrush x:Key="BorderBrushStrong" Color="#4B5E69"/>
+
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#B0C4CE"/>
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#6F8692"/>
+
+    <!-- Duolingo Vibrant Accents -->
+    <SolidColorBrush x:Key="DuoGreenBrush" Color="#58CC02"/>
+    <SolidColorBrush x:Key="DuoGreenLipBrush" Color="#3F9600"/>
+    <SolidColorBrush x:Key="DuoGreenHoverBrush" Color="#65E307"/>
+
+    <SolidColorBrush x:Key="DuoBlueBrush" Color="#1CB0F6"/>
+    <SolidColorBrush x:Key="DuoBlueLipBrush" Color="#1486BD"/>
+    <SolidColorBrush x:Key="DuoBlueHoverBrush" Color="#3BC0FF"/>
+
+    <SolidColorBrush x:Key="DuoYellowBrush" Color="#FFC800"/>
+    <SolidColorBrush x:Key="DuoYellowLipBrush" Color="#C99700"/>
+
+    <SolidColorBrush x:Key="DuoRedBrush" Color="#FF4B4B"/>
+    <SolidColorBrush x:Key="DuoRedLipBrush" Color="#C92424"/>
+
+    <SolidColorBrush x:Key="DuoPurpleBrush" Color="#CE82FF"/>
+    <SolidColorBrush x:Key="DuoPurpleLipBrush" Color="#934FC2"/>
+
+    <SolidColorBrush x:Key="DuoOrangeBrush" Color="#FF9600"/>
+    <SolidColorBrush x:Key="DuoOrangeLipBrush" Color="#BA6D00"/>
+
+    <SolidColorBrush x:Key="CanvasGridBrush" Color="#1E3039"/>
+</ResourceDictionary>

@@ -1,0 +1,178 @@
+<UserControl x:Class="Tf2HudIde.App.Controls.AiChatControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource BgSurfaceAltBrush}"
+             Foreground="{DynamicResource TextPrimaryBrush}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- VS Code-style Secondary Side Bar Header -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource BgSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushMain}"
+                BorderThickness="0,0,0,1.5"
+                Padding="10,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Data="{StaticResource IconSparkles}" Width="14" Height="14" Stretch="Uniform"
+                          Fill="{DynamicResource DuoPurpleBrush}" Margin="0,0,6,0"/>
+                    <TextBlock Text="CHAT IA (BYOK)" FontSize="11.5" FontWeight="ExtraBold"
+                               Foreground="{DynamicResource DuoPurpleBrush}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ToggleSettingsBtn" Style="{StaticResource DuoSecondaryButton}" Padding="7,4" Margin="0,0,4,0"
+                            Click="ToggleSettings_Click" ToolTip="Configurar proveedor y tu API Key personal">
+                        <Path Data="{StaticResource IconGear}" Width="13" Height="13" Stretch="Uniform"
+                              Fill="{DynamicResource TextSecondaryBrush}"/>
+                    </Button>
+                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="7,4" Margin="0,0,4,0"
+                            Click="ClearChat_Click" ToolTip="Limpiar conversación">
+                        <Path Data="{StaticResource IconReset}" Width="13" Height="13" Stretch="Uniform"
+                              Fill="{DynamicResource TextSecondaryBrush}"/>
+                    </Button>
+                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="8,3"
+                            Click="ClosePanel_Click" ToolTip="Ocultar panel de Chat IA (Ctrl+Alt+B)" Content="✕"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Context Pill -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource BgSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushMain}"
+                BorderThickness="0,0,0,1"
+                Padding="10,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ContextSummaryText" Text="Contexto: HUD activo" FontSize="11"
+                           Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"/>
+                <Border x:Name="ProviderStatusPill" Grid.Column="1" Background="{DynamicResource BgHoverBrush}"
+                        CornerRadius="8" Padding="6,2" Margin="6,0,0,0">
+                    <TextBlock x:Name="ProviderStatusText" Text="Sin clave" FontSize="10" FontWeight="Bold"
+                               Foreground="{DynamicResource DuoOrangeBrush}"/>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Collapsible BYOK Settings Card -->
+        <Border x:Name="SettingsPanel" Grid.Row="2" Visibility="Collapsed"
+                Background="{DynamicResource BgSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushMain}"
+                BorderThickness="0,0,0,1.5"
+                Padding="10">
+            <StackPanel>
+                <TextBlock Text="TU PROPIA API KEY (LOCAL CIFRADA DPAPI)" FontSize="10" FontWeight="ExtraBold"
+                           Foreground="{DynamicResource DuoBlueBrush}" Margin="0,0,0,6"/>
+
+                <TextBlock Text="Proveedor" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                <ComboBox x:Name="ProviderCombo" Margin="0,3,0,6" SelectionChanged="ProviderCombo_SelectionChanged">
+                    <ComboBoxItem Content="Google Gemini" Tag="GoogleGemini"/>
+                    <ComboBoxItem Content="OpenAI / OpenRouter / Groq" Tag="OpenAiCompatible"/>
+                    <ComboBoxItem Content="Anthropic Claude" Tag="AnthropicClaude"/>
+                    <ComboBoxItem Content="Ollama (Local sin clave)" Tag="OllamaLocal"/>
+                </ComboBox>
+
+                <TextBlock Text="Modelo" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                <Grid Margin="0,3,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="ModelBox" Grid.Column="0" Style="{StaticResource DuoInputBox}"/>
+                    <Button x:Name="DetectModelsBtn" Grid.Column="1" Style="{StaticResource DuoSecondaryButton}"
+                            Content="Detectar" FontSize="10.5" Padding="8,4" Margin="4,0,0,0"
+                            Click="DetectModels_Click" ToolTip="Detectar modelo Gemini disponible para tu API Key"/>
+                </Grid>
+
+                <TextBlock Text="Endpoint URL" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                <TextBox x:Name="EndpointBox" Style="{StaticResource DuoInputBox}" Margin="0,3,0,6"/>
+
+                <TextBlock Text="API Key personal (nunca se incluye en el HUD)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                <PasswordBox x:Name="ApiKeyBox" Margin="0,3,0,8" Padding="8,6"
+                             Background="{DynamicResource BgEditorBrush}"
+                             Foreground="{DynamicResource TextPrimaryBrush}"
+                             BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="1.5"/>
+
+                <Button Style="{StaticResource DuoGreenButton}" Padding="10,6" Click="SaveSettings_Click">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <Path Data="{StaticResource IconCheck}" Width="13" Height="13" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
+                        <TextBlock Text="Guardar configuración"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <!-- Message Feed + Starter Suggestions -->
+        <ScrollViewer x:Name="MessagesScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" Padding="10">
+            <StackPanel>
+                <StackPanel x:Name="EmptyStatePanel" Margin="0,4,0,10">
+                    <Border Style="{StaticResource DuoCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Asistente de Diseño TF2 HUD" FontWeight="ExtraBold" FontSize="13"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <TextBlock Text="Pide cambios de posición, colores G_*, fuentes .ttf o ajustes VDF. Puedes confirmar cada bloque o activar Auto-aplicar."
+                                       TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,8"/>
+                            <Button Style="{StaticResource DuoSecondaryButton}" HorizontalContentAlignment="Left" Padding="9,6" Margin="0,0,0,5"
+                                    Click="QuickPrompt_Click" Tag="Pon el HUD con estilo esports cian brillante y paneles oscuros">
+                                <TextBlock Text="⚡ Estilo esports cian y paneles oscuros" TextWrapping="Wrap" FontSize="11.5"/>
+                            </Button>
+                            <Button Style="{StaticResource DuoSecondaryButton}" HorizontalContentAlignment="Left" Padding="9,6" Margin="0,0,0,5"
+                                    Click="QuickPrompt_Click" Tag="Mueve el número de vida hacia el centro abajo y agrándalo un 15%">
+                                <TextBlock Text="🎯 Centrar número de vida y agrandar 15%" TextWrapping="Wrap" FontSize="11.5"/>
+                            </Button>
+                            <Button Style="{StaticResource DuoSecondaryButton}" HorizontalContentAlignment="Left" Padding="9,6"
+                                    Click="QuickPrompt_Click" Tag="Cambia la fuente del HUD a Montserrat y pon los números de daño amarillos">
+                                <TextBlock Text="🔤 Fuente Montserrat y daño amarillo" TextWrapping="Wrap" FontSize="11.5"/>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="MessagesHost"/>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Composer -->
+        <Border Grid.Row="4"
+                Background="{DynamicResource BgSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushMain}"
+                BorderThickness="0,1.5,0,0"
+                Padding="10">
+            <StackPanel>
+                <CheckBox x:Name="AutoApplyCheck" Content="Auto-aplicar cambios sugeridos (con Ctrl+Z)"
+                          Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"
+                          Margin="0,0,0,6" Click="AutoApplyCheck_Click"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="PromptInputBox" Style="{StaticResource DuoInputBox}"
+                             AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="90" MinHeight="40"
+                             VerticalScrollBarVisibility="Auto"
+                             PreviewKeyDown="PromptInputBox_PreviewKeyDown"
+                             ToolTip="Escribe tu instrucción para la IA (Enter envía, Shift+Enter nueva línea)"/>
+                    <Button x:Name="SendBtn" Grid.Column="1" Style="{StaticResource DuoBlueButton}"
+                            Padding="11,8" Margin="6,0,0,0" VerticalAlignment="Bottom"
+                            Click="SendPrompt_Click" ToolTip="Enviar mensaje a la IA">
+                        <Path Data="{StaticResource IconSend}" Width="14" Height="14" Stretch="Uniform" Fill="#FFFFFF"/>
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

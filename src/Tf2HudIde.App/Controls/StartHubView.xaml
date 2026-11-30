@@ -1,0 +1,323 @@
+<UserControl x:Class="Tf2HudIde.App.Controls.StartHubView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource BgAppBrush}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="72"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Start Hub Top Header (VS 2026 Community + Duolingo Vector) -->
+        <Border Grid.Row="0" Background="{DynamicResource BgSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="0,0,0,2" Padding="28,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="{DynamicResource DuoGreenBrush}"
+                            BorderBrush="{DynamicResource DuoGreenLipBrush}"
+                            BorderThickness="0,0,0,4"
+                            CornerRadius="13" Padding="12,7" Margin="0,0,14,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconWireframe}" Width="18" Height="18" Stretch="Uniform"
+                                  Fill="#FFFFFF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Text="TF2 HUD IDE" FontWeight="ExtraBold" FontSize="15" Foreground="#FFFFFF"/>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="TF2 HUD Studio · 2026" FontWeight="Bold" FontSize="15"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="Elige un proyecto HUD reciente, crea uno nuevo o explora las guías"
+                                   FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="10,7" Margin="0,0,10,0"
+                            Click="ThemeBtn_Click" ToolTip="Cambiar Tema Claro / Oscuro">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="StartThemeIcon" Data="{StaticResource IconSun}" Width="15" Height="15"
+                                  Stretch="Uniform" Fill="{DynamicResource DuoYellowBrush}" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="StartThemeLabel" Text="Oscuro"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="14,7" Click="ContinueEmpty_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Continuar sin proyecto"/>
+                            <Path Data="{StaticResource IconChevronRight}" Width="14" Height="14" Stretch="Uniform"
+                                  Fill="{DynamicResource TextPrimaryBrush}" Margin="6,0,0,0"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- VIEW 1: VS 2026 Two-Column Start Hub -->
+        <Grid x:Name="HubPanel" Grid.Row="1" MaxWidth="1160" Margin="36,28,36,28">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.15*"/>
+                <ColumnDefinition Width="32"/>
+                <ColumnDefinition Width="0.95*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Column: Recent HUD Projects -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Text="Abrir recientes" FontSize="20" FontWeight="ExtraBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,12"/>
+
+                <TextBox x:Name="RecentFilterBox" Grid.Row="1" Style="{StaticResource DuoInputBox}"
+                         Margin="0,0,0,12" TextChanged="RecentFilterBox_TextChanged"
+                         ToolTip="Filtrar HUDs recientes..."/>
+
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="RecentProjectsHost"/>
+                </ScrollViewer>
+            </Grid>
+
+            <!-- Right Column: Comenzar -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Text="Comenzar" FontSize="20" FontWeight="ExtraBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,16"/>
+
+                <StackPanel Grid.Row="1">
+                    <!-- Card 1: Crear un nuevo HUD -->
+                    <Button Style="{StaticResource DuoGreenButton}" HorizontalContentAlignment="Stretch"
+                            Padding="18,16" Margin="0,0,0,12" Click="OpenWizard_Click">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="36"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="36" Height="36" CornerRadius="10" Background="#3F9600" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconPlus}" Width="20" Height="20" Stretch="Uniform" Fill="#FFFFFF"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" Margin="14,0,8,0" VerticalAlignment="Center">
+                                <TextBlock Text="Crear un nuevo HUD" FontSize="15" FontWeight="ExtraBold" Foreground="#FFFFFF"/>
+                                <TextBlock Text="Configura nombre y modo Básico (Visual) o Avanzado (Código) desde la plantilla base."
+                                           FontSize="11.5" FontWeight="Normal" TextWrapping="Wrap" Foreground="#EFFFF0" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <Path Grid.Column="2" Data="{StaticResource IconChevronRight}" Width="16" Height="16"
+                                  Stretch="Uniform" Fill="#FFFFFF" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Button>
+
+                    <!-- Card 2: Abrir carpeta existente -->
+                    <Button Style="{StaticResource DuoBlueButton}" HorizontalContentAlignment="Stretch"
+                            Padding="18,15" Margin="0,0,0,12" Click="OpenFolder_Click">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="36"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="36" Height="36" CornerRadius="10" Background="#1486BD" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconFolder}" Width="18" Height="18" Stretch="Uniform" Fill="#FFFFFF"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" Margin="14,0,8,0" VerticalAlignment="Center">
+                                <TextBlock Text="Abrir carpeta de HUD existente" FontSize="14.5" FontWeight="ExtraBold" Foreground="#FFFFFF"/>
+                                <TextBlock Text="Abre cualquier HUD local con info.vdf (o directamente desde tf/custom)."
+                                           FontSize="11.5" FontWeight="Normal" TextWrapping="Wrap" Foreground="#EAF8FF" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <Path Grid.Column="2" Data="{StaticResource IconChevronRight}" Width="16" Height="16"
+                                  Stretch="Uniform" Fill="#FFFFFF" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Button>
+
+                    <!-- Card 3: Guías de Usuario -->
+                    <Button Style="{StaticResource DuoPurpleButton}" HorizontalContentAlignment="Stretch"
+                            Padding="18,15" Margin="0,0,0,12" Click="OpenGuides_Click">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="36"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="36" Height="36" CornerRadius="10" Background="#934FC2" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconBook}" Width="18" Height="18" Stretch="Uniform" Fill="#FFFFFF"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" Margin="14,0,8,0" VerticalAlignment="Center">
+                                <TextBlock Text="Guías de Usuario y Tutoriales" FontSize="14.5" FontWeight="ExtraBold" Foreground="#FFFFFF"/>
+                                <TextBlock Text="Aprende paso a paso con capturas cómo crear un HUD, mover elementos y conectar TF2."
+                                           FontSize="11.5" FontWeight="Normal" TextWrapping="Wrap" Foreground="#FBF2FF" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <Path Grid.Column="2" Data="{StaticResource IconChevronRight}" Width="16" Height="16"
+                                  Stretch="Uniform" Fill="#FFFFFF" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Button>
+
+                    <!-- Card 4: Abrir ToonHUD Guía Base (Copia de Referencia) -->
+                    <Border Style="{StaticResource DuoCardStyle}" Margin="0,4,0,0">
+                        <StackPanel>
+                            <TextBlock Text="PLANTILLA BASE INCLUIDA" FontSize="10.5" FontWeight="ExtraBold"
+                                       Foreground="{DynamicResource DuoYellowBrush}"/>
+                            <TextBlock Text="Todos los HUDs nuevos parten de una plantilla base limpia de TF2 (494 archivos), manteniendo tokens G_* y guía de elementos."
+                                       FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- VIEW 2: Wizard "Crear un nuevo HUD" -->
+        <ScrollViewer x:Name="WizardPanel" Visibility="Collapsed" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel MaxWidth="820" Margin="32,24,32,32">
+                <Button Style="{StaticResource DuoSecondaryButton}" HorizontalAlignment="Left" Padding="12,6"
+                        Margin="0,0,0,16" Click="BackToHub_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconArrowLeft}" Width="14" Height="14" Stretch="Uniform"
+                              Fill="{DynamicResource TextPrimaryBrush}" Margin="0,0,6,0"/>
+                        <TextBlock Text="Volver a Inicio"/>
+                    </StackPanel>
+                </Button>
+
+                <TextBlock Text="Configurar un nuevo proyecto HUD" FontSize="24" FontWeight="ExtraBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock Text="Se creará una copia lista para TF2 basada en la plantilla base con tu nombre y modo de edición."
+                           FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,18"/>
+
+                <!-- Step 1: Name & Path -->
+                <Border Style="{StaticResource DuoCardStyle}" Padding="18" Margin="0,0,0,16">
+                    <StackPanel>
+                        <TextBlock Text="1. Identidad y Ubicación del HUD" FontWeight="ExtraBold" FontSize="14"
+                                   Foreground="{DynamicResource DuoBlueBrush}" Margin="0,0,0,12"/>
+
+                        <TextBlock Text="Nombre del HUD (actualiza info.vdf y la carpeta):" FontWeight="Bold" FontSize="12"/>
+                        <TextBox x:Name="WizHudNameBox" Style="{StaticResource DuoInputBox}" Text="MiTF2HUD"
+                                 Margin="0,5,0,12" TextChanged="WizHudNameBox_TextChanged"/>
+
+                        <TextBlock Text="Carpeta destino:" FontWeight="Bold" FontSize="12"/>
+                        <Grid Margin="0,5,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="WizDestBox" Style="{StaticResource DuoInputBox}" Margin="0,0,8,0"/>
+                            <Button Grid.Column="1" Style="{StaticResource DuoSecondaryButton}" Padding="12,6" Click="WizBrowseDest_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconFolder}" Width="14" Height="14" Stretch="Uniform"
+                                          Fill="{DynamicResource DuoBlueBrush}" Margin="0,0,6,0"/>
+                                    <TextBlock Text="Examinar"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <CheckBox x:Name="WizAutoLinkCheck" IsChecked="False" Foreground="{DynamicResource TextPrimaryBrush}"
+                                  Content="Vincular automáticamente en TF2 tf/custom (Junction) al crear"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Step 2: Basic vs Advanced Mode -->
+                <Border Style="{StaticResource DuoCardStyle}" Padding="18" Margin="0,0,0,18">
+                    <StackPanel>
+                        <TextBlock Text="2. Modo de Configuración" FontWeight="ExtraBold" FontSize="14"
+                                   Foreground="{DynamicResource DuoPurpleBrush}" Margin="0,0,0,12"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="14"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Básica -->
+                            <RadioButton x:Name="WizBasicRadio" Grid.Column="0" IsChecked="True" Cursor="Hand">
+                                <RadioButton.Template>
+                                    <ControlTemplate TargetType="RadioButton">
+                                        <Border x:Name="Card" CornerRadius="14" Padding="14"
+                                                Background="{DynamicResource BgSurfaceAltBrush}"
+                                                BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="2,2,2,4">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                                    <Border Background="{DynamicResource DuoGreenBrush}" CornerRadius="9" Padding="7,5" Margin="0,0,10,0">
+                                                        <Path Data="{StaticResource IconSliders}" Width="16" Height="16" Stretch="Uniform" Fill="#FFFFFF"/>
+                                                    </Border>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="Configuración Básica" FontWeight="ExtraBold" FontSize="14"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                        <TextBlock Text="Visual y Sencilla (Recomendado)" FontSize="11" FontWeight="Bold"
+                                                                   Foreground="{DynamicResource DuoGreenBrush}"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <TextBlock Text="Oculta el código VDF por defecto. Te permite elegir zonas sencillas (Salud, Munición, Crosshairs), mover cada campo en el lienzo 2D y editar colores sin código."
+                                                           TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource BgSelectedBrush}"/>
+                                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource DuoGreenBrush}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </RadioButton.Template>
+                            </RadioButton>
+
+                            <!-- Avanzada -->
+                            <RadioButton x:Name="WizAdvancedRadio" Grid.Column="2" Cursor="Hand">
+                                <RadioButton.Template>
+                                    <ControlTemplate TargetType="RadioButton">
+                                        <Border x:Name="Card" CornerRadius="14" Padding="14"
+                                                Background="{DynamicResource BgSurfaceAltBrush}"
+                                                BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="2,2,2,4">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                                    <Border Background="{DynamicResource DuoPurpleBrush}" CornerRadius="9" Padding="7,5" Margin="0,0,10,0">
+                                                        <Path Data="{StaticResource IconCode}" Width="16" Height="16" Stretch="Uniform" Fill="#FFFFFF"/>
+                                                    </Border>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="Configuración Avanzada" FontWeight="ExtraBold" FontSize="14"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                        <TextBlock Text="IDE Completo (Código + Wireframe)" FontSize="11" FontWeight="Bold"
+                                                                   Foreground="{DynamicResource DuoPurpleBrush}"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <TextBlock Text="Vista dividida estilo VS Code con editor VDF lossless, directivas #base, línea de tiempo de animaciones, linter y consola TF2 NetCon."
+                                                           TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource BgSelectedBrush}"/>
+                                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource DuoPurpleBrush}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </RadioButton.Template>
+                            </RadioButton>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock x:Name="WizErrorText" Foreground="{DynamicResource DuoRedBrush}" FontWeight="Bold"
+                           FontSize="12" Margin="0,0,0,10" Visibility="Collapsed"/>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="16,9" Margin="0,0,10,0"
+                            Content="Cancelar" Click="BackToHub_Click"/>
+                    <Button Style="{StaticResource DuoGreenButton}" Padding="20,9" Click="CreateHudConfirm_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconCheck}" Width="15" Height="15" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,8,0"/>
+                            <TextBlock Text="Crear HUD"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

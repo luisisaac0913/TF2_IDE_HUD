@@ -1,0 +1,524 @@
+using System.Globalization;
+using Tf2HudIde.Core.Scheme;
+using Tf2HudIde.Core.Vdf;
+
+namespace Tf2HudIde.Core.Layout;
+
+public sealed record SolvedControlBox(
+    string SectionKey,
+    string FieldName,
+    string ControlName,
+    double X,
+    double Y,
+    double Width,
+    double Height,
+    int ZPos,
+    bool Visible,
+    bool Enabled,
+    int Alpha,
+    string? FillColorRaw,
+    string? FgColorRaw,
+    string? BgColorRaw,
+    string? LabelText,
+    string? FontName,
+    string? TextAlignment,
+    string? ImagePath,
+    string? PinToSibling,
+    bool IsInheritedFromBase,
+    int SourceLine,
+    IReadOnlyList<SolvedControlBox> Children,
+    string? SourceFilePath = null
+);
+
+public sealed class VguiLayoutSolver
+{
+    public const double VirtualHeight = 480.0;
+
+    public static double GetVirtualWidth(double aspectRatio) => VirtualHeight * aspectRatio;
+
+    public static List<SolvedControlBox> SolveDocument(
+        string hudRoot,
+        VdfDocument doc,
+        double aspectRatio = 16.0 / 9.0,
+        bool minmode = false,
+        string platform = "WINDOWS")
+    {
+        double vw = GetVirtualWidth(aspectRatio);
+        var merged = ResolveMergedRoot(hudRoot, doc);
+        return SolveSectionChildren(merged.Root, vw, VirtualHeight, minmode, platform, merged.InheritedKeys, doc.FilePath);
+    }
+
+    public static List<SolvedControlBox> SolveCompositeHud(
+        string hudRoot,
+        double aspectRatio = 16.0 / 9.0,
+        bool minmode = false,
+        string platform = "WINDOWS")
+    {
+        var files = new[]
+        {
+            "resource/ui/hudplayerhealth.res",
+            "resource/ui/hudammoweapons.res",
+            "resource/ui/hudmediccharge.res",
+            "resource/ui/targetid.res",
+            "resource/ui/huddamageaccount.res",
+            "scripts/hudlayout.res"
+        };
+
+        double vw = GetVirtualWidth(aspectRatio);
+        var combined = new List<SolvedControlBox>();
+
+        foreach (var rel in files)
+        {
+            var full = Path.Combine(hudRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(full)) continue;
+            var doc = VdfParser.ParseFile(full);
+            var solved = SolveDocument(hudRoot, doc, aspectRatio, minmode, platform);
+            bool isDamageFile = rel.EndsWith("huddamageaccount.res", StringComparison.OrdinalIgnoreCase);
+            bool isLayoutFile = rel.EndsWith("hudlayout.res", StringComparison.OrdinalIgnoreCase);
+
+            foreach (var box in solved)
+            {
+                if (isLayoutFile)
+                {
+                    if (!box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    // Compact visual band (top-right killfeed rows) so it doesn't cover Ammo hit-testing below
+                    double compactW = Math.Min(box.Width, 240);
+                    double compactX = Math.Max(vw - compactW - 12, box.X);
+                    combined.Add(box with { X = compactX, Width = compactW, Height = Math.Min(box.Height, 74) });
+                    continue;
+                }
+
+                if (isDamageFile)
+                {
+                    if (!box.SectionKey.Equals("DamageAccountValue", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    combined.Add(box with { Visible = true, Enabled = true, Alpha = 255 });
+                    continue;
+                }
+
+                bool isContainer = box.Width >= vw * 0.9 && box.Height >= 440;
+                if (isContainer || !box.Visible || box.Alpha == 0) continue;
+                if (box.X < -200 || box.Y < -200 || box.X > vw + 200 || box.Y > VirtualHeight + 200) continue;
+                // Avoid stacking weapon-specific AmmoNoClip, Vaccinator charges, or center Crosshair overlays in full HUD view
+                if (box.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
+                    box.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
+                    box.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase)) continue;
+                combined.Add(box);
+            }
+        }
+
+        return combined;
+    }
+
+    /// <summary>
+    /// Detects visible non-container controls that extend outside the virtual viewport
+    /// or overlap unrelated controls from other HUD zones.
+    /// </summary>
+    public static HashSet<string> DetectOverlapsAndOutOfBounds(
+        IReadOnlyList<SolvedControlBox> boxes,
+        double virtualWidth,
+        double virtualHeight)
+    {
+        var flagged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidates = boxes.Where(b =>
+            b.Visible &&
+            b.Alpha > 0 &&
+            b.Width >= 8 && b.Height >= 8 &&
+            !(b.Width >= virtualWidth * 0.85 && b.Height >= 400)).ToList();
+
+        foreach (var b in candidates)
+        {
+            if (b.X < -2 || b.Y < -2 || b.X + b.Width > virtualWidth + 2 || b.Y + b.Height > virtualHeight + 2)
+                flagged.Add(b.SectionKey);
+        }
+
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            var a = candidates[i];
+            if (IsNonBlockingOverlay(a.SectionKey)) continue;
+
+            for (int j = i + 1; j < candidates.Count; j++)
+            {
+                var b = candidates[j];
+                if (IsNonBlockingOverlay(b.SectionKey)) continue;
+
+                // Only warn across distinct HUD files or distinct primary groups so sibling labels inside one panel aren't noisy
+                if (string.Equals(a.SourceFilePath, b.SourceFilePath, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                double ix1 = Math.Max(a.X, b.X);
+                double iy1 = Math.Max(a.Y, b.Y);
+                double ix2 = Math.Min(a.X + a.Width, b.X + b.Width);
+                double iy2 = Math.Min(a.Y + a.Height, b.Y + b.Height);
+
+                if (ix2 - ix1 >= 6 && iy2 - iy1 >= 6)
+                {
+                    flagged.Add(a.SectionKey);
+                    flagged.Add(b.SectionKey);
+                }
+            }
+        }
+
+        return flagged;
+    }
+
+    private static bool IsNonBlockingOverlay(string key) =>
+        key.EndsWith("Shadow", StringComparison.OrdinalIgnoreCase) ||
+        key.EndsWith("BG", StringComparison.OrdinalIgnoreCase) ||
+        key.EndsWith("ImageBG", StringComparison.OrdinalIgnoreCase) ||
+        key.EndsWith("BonusImage", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase) ||
+        key.StartsWith("Target", StringComparison.OrdinalIgnoreCase);
+
+    public static (VdfSectionNode Root, HashSet<string> InheritedKeys) ResolveMergedRoot(string hudRoot, VdfDocument doc)
+    {
+        var inherited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var chain = new List<(VdfDocument Doc, bool IsBase)>();
+        CollectBaseChain(hudRoot, doc, isBase: false, chain, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        // Base-first order
+        chain.Reverse();
+
+        var merged = new VdfSectionNode { Key = doc.PrimarySection?.Key ?? "Root" };
+        var byKey = new Dictionary<string, VdfSectionNode>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (d, isBase) in chain)
+        {
+            var root = d.PrimarySection;
+            if (root == null) continue;
+
+            foreach (var sec in root.Sections)
+            {
+                if (!byKey.TryGetValue(sec.Key, out var target))
+                {
+                    target = CloneSectionShallow(sec);
+                    byKey[sec.Key] = target;
+                    merged.Children.Add(target);
+                    if (isBase) inherited.Add(sec.Key);
+                }
+                else
+                {
+                    MergeSectionProperties(target, sec);
+                    if (!isBase) inherited.Remove(sec.Key);
+                }
+            }
+        }
+
+        return (merged, inherited);
+    }
+
+    private static void CollectBaseChain(
+        string hudRoot,
+        VdfDocument doc,
+        bool isBase,
+        List<(VdfDocument Doc, bool IsBase)> chain,
+        HashSet<string> visited)
+    {
+        if (!string.IsNullOrEmpty(doc.FilePath) && !visited.Add(Path.GetFullPath(doc.FilePath)))
+            return;
+
+        chain.Add((doc, isBase));
+        var currentDir = string.IsNullOrEmpty(doc.FilePath) ? hudRoot : (Path.GetDirectoryName(doc.FilePath) ?? hudRoot);
+
+        foreach (var dir in doc.Directives)
+        {
+            if (!dir.Directive.Equals("#base", StringComparison.OrdinalIgnoreCase)) continue;
+            var basePath = SchemeIndexer.ResolveBasePath(hudRoot, currentDir, dir.Path);
+            if (basePath != null)
+            {
+                var baseDoc = VdfParser.ParseFile(basePath);
+                CollectBaseChain(hudRoot, baseDoc, isBase: true, chain, visited);
+            }
+        }
+    }
+
+    private static VdfSectionNode CloneSectionShallow(VdfSectionNode src)
+    {
+        var clone = new VdfSectionNode { Key = src.Key, Line = src.Line, Column = src.Column };
+        foreach (var node in src.Children)
+        {
+            if (node is VdfPropertyNode p)
+            {
+                clone.Children.Add(new VdfPropertyNode
+                {
+                    Key = p.Key, KeyRaw = p.KeyRaw, Value = p.Value, ValueRaw = p.ValueRaw,
+                    Condition = p.Condition, Line = p.Line, Column = p.Column
+                });
+            }
+            else if (node is VdfSectionNode s)
+            {
+                clone.Children.Add(CloneSectionShallow(s));
+            }
+        }
+        return clone;
+    }
+
+    private static void MergeSectionProperties(VdfSectionNode target, VdfSectionNode overlay)
+    {
+        foreach (var p in overlay.Properties)
+        {
+            target.SetOrAddProperty(p.Key, p.Value, p.Condition);
+        }
+        foreach (var childSec in overlay.Sections)
+        {
+            var existing = target.FindSection(childSec.Key);
+            if (existing == null)
+                target.Children.Add(CloneSectionShallow(childSec));
+            else
+                MergeSectionProperties(existing, childSec);
+        }
+    }
+
+    private static List<SolvedControlBox> SolveSectionChildren(
+        VdfSectionNode parentSection,
+        double parentW,
+        double parentH,
+        bool minmode,
+        string platform,
+        HashSet<string> inheritedKeys,
+        string? sourceFilePath = null)
+    {
+        var rawBoxes = new List<RawControlState>();
+        var byName = new Dictionary<string, RawControlState>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var sec in parentSection.Sections)
+        {
+            // Skip meta sections like "Colors" or "If_mvm" pseudo blocks unless they look like controls
+            var fieldName = sec.GetValue("fieldName", minmode, platform) ?? sec.Key;
+            var controlName = sec.GetValue("ControlName", minmode, platform) ?? string.Empty;
+
+            // Compute width & height first (since cs-/rs- depend on self size!)
+            double w = ResolveAxisSize(sec.GetValue("wide", minmode, platform), parentW, 60);
+            double h = ResolveAxisSize(sec.GetValue("tall", minmode, platform), parentH, 24);
+            double x = ResolveAxisPos(sec.GetValue("xpos", minmode, platform), parentW, w, 0);
+            double y = ResolveAxisPos(sec.GetValue("ypos", minmode, platform), parentH, h, 0);
+
+            int.TryParse(sec.GetValue("zpos", minmode, platform) ?? "0", out int zpos);
+            bool visible = (sec.GetValue("visible", minmode, platform) ?? "1") != "0";
+            bool enabled = (sec.GetValue("enabled", minmode, platform) ?? "1") != "0";
+            int alpha = int.TryParse(sec.GetValue("Alpha", minmode, platform) ?? "255", out int a) ? a : 255;
+
+            var state = new RawControlState
+            {
+                Section = sec,
+                SectionKey = sec.Key,
+                FieldName = fieldName,
+                ControlName = controlName,
+                X = x,
+                Y = y,
+                W = w,
+                H = h,
+                ZPos = zpos,
+                Visible = visible,
+                Enabled = enabled,
+                Alpha = alpha,
+                PinToSibling = sec.GetValue("pin_to_sibling", minmode, platform),
+                PinCornerToSibling = ParseCorner(sec.GetValue("pin_corner_to_sibling", minmode, platform)),
+                PinToSiblingCorner = ParseCorner(sec.GetValue("pin_to_sibling_corner", minmode, platform)),
+                IsInherited = inheritedKeys.Contains(sec.Key)
+            };
+
+            rawBoxes.Add(state);
+            byName[sec.Key] = state;
+            byName[fieldName] = state;
+        }
+
+        // Resolve pin_to_sibling (up to 4 passes for chained pins)
+        var resolved = new HashSet<RawControlState>();
+        for (int pass = 0; pass < 4; pass++)
+        {
+            foreach (var item in rawBoxes)
+            {
+                if (resolved.Contains(item) || string.IsNullOrWhiteSpace(item.PinToSibling))
+                    continue;
+
+                if (byName.TryGetValue(item.PinToSibling, out var sibling))
+                {
+                    if (!string.IsNullOrWhiteSpace(sibling.PinToSibling) && !resolved.Contains(sibling) && pass < 3)
+                        continue;
+
+                    var (sx, sy) = GetCornerPoint(sibling.X, sibling.Y, sibling.W, sibling.H, item.PinToSiblingCorner);
+                    var (ox, oy) = GetCornerOffset(item.W, item.H, item.PinCornerToSibling);
+                    // In TF2 VGUI, xpos/ypos acts as offset from the pinned sibling corner
+                    item.X = sx - ox - item.X;
+                    item.Y = sy - oy - item.Y;
+                    resolved.Add(item);
+                }
+            }
+        }
+
+        var result = new List<SolvedControlBox>(rawBoxes.Count);
+        foreach (var item in rawBoxes.OrderBy(b => b.ZPos))
+        {
+            var sec = item.Section;
+            var children = sec.Sections.Any()
+                ? SolveSectionChildren(sec, Math.Max(1, item.W), Math.Max(1, item.H), minmode, platform, inheritedKeys, sourceFilePath)
+                : [];
+
+            result.Add(new SolvedControlBox(
+                item.SectionKey,
+                item.FieldName,
+                item.ControlName,
+                item.X,
+                item.Y,
+                item.W,
+                item.H,
+                item.ZPos,
+                item.Visible,
+                item.Enabled,
+                item.Alpha,
+                sec.GetValue("fillcolor", minmode, platform),
+                sec.GetValue("fgcolor", minmode, platform) ?? sec.GetValue("defaultFgColor_override", minmode, platform),
+                sec.GetValue("bgcolor", minmode, platform) ?? sec.GetValue("defaultBgColor_override", minmode, platform),
+                sec.GetValue("labelText", minmode, platform),
+                sec.GetValue("font", minmode, platform),
+                sec.GetValue("textAlignment", minmode, platform),
+                sec.GetValue("image", minmode, platform),
+                item.PinToSibling,
+                item.IsInherited,
+                sec.Line,
+                children,
+                sourceFilePath));
+        }
+
+        return result;
+    }
+
+    public static double ResolveAxisSize(string? expr, double parentSize, double fallback)
+    {
+        if (string.IsNullOrWhiteSpace(expr)) return fallback;
+        var s = expr.Trim().ToLowerInvariant();
+
+        if (s.StartsWith('f'))
+        {
+            double offset = ParseDouble(s[1..], 0);
+            return Math.Max(0, parentSize - offset);
+        }
+        if (s.StartsWith('p'))
+        {
+            double pct = ParseDouble(s[1..], 1);
+            return parentSize * pct;
+        }
+        return ParseDouble(s, fallback);
+    }
+
+    public static double ResolveAxisPos(string? expr, double parentSize, double selfSize, double fallback)
+    {
+        if (string.IsNullOrWhiteSpace(expr)) return fallback;
+        var s = expr.Trim().ToLowerInvariant();
+
+        if (s.StartsWith("cs", StringComparison.Ordinal))
+        {
+            double mult = ParseDouble(s[2..], -0.5);
+            return (parentSize / 2.0) + (mult * selfSize);
+        }
+        if (s.StartsWith('c'))
+        {
+            double offset = ParseDouble(s[1..], 0);
+            return (parentSize / 2.0) + offset;
+        }
+        if (s.StartsWith("rs", StringComparison.Ordinal))
+        {
+            double mult = ParseDouble(s[2..], 1.0);
+            return parentSize - (mult * selfSize);
+        }
+        if (s.StartsWith('r'))
+        {
+            double offset = ParseDouble(s[1..], 0);
+            return parentSize - offset;
+        }
+        if (s.StartsWith('p'))
+        {
+            double pct = ParseDouble(s[1..], 0);
+            return parentSize * pct;
+        }
+        return ParseDouble(s, fallback);
+    }
+
+    public static string FormatCoordinatePreservingAnchor(string? existingExpr, double newPixelValue, double parentSize, double selfSize)
+    {
+        var s = (existingExpr ?? string.Empty).Trim().ToLowerInvariant();
+        if (s.StartsWith('c') && !s.StartsWith("cs", StringComparison.Ordinal))
+        {
+            int delta = (int)Math.Round(newPixelValue - (parentSize / 2.0));
+            return $"c{delta}";
+        }
+        if (s.StartsWith('r') && !s.StartsWith("rs", StringComparison.Ordinal))
+        {
+            int delta = (int)Math.Round(parentSize - newPixelValue);
+            return $"r{delta}";
+        }
+        return ((int)Math.Round(newPixelValue)).ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static (double X, double Y) GetCornerPoint(double x, double y, double w, double h, int corner) => corner switch
+    {
+        0 => (x, y),
+        1 => (x + w, y),
+        2 => (x, y + h),
+        3 => (x + w, y + h),
+        4 => (x + w / 2.0, y),
+        5 => (x + w / 2.0, y + h),
+        6 => (x, y + h / 2.0),
+        7 => (x + w, y + h / 2.0),
+        _ => (x, y)
+    };
+
+    private static (double Ox, double Oy) GetCornerOffset(double w, double h, int corner) => corner switch
+    {
+        0 => (0, 0),
+        1 => (w, 0),
+        2 => (0, h),
+        3 => (w, h),
+        4 => (w / 2.0, 0),
+        5 => (w / 2.0, h),
+        6 => (0, h / 2.0),
+        7 => (w, h / 2.0),
+        _ => (0, 0)
+    };
+
+    private static int ParseCorner(string? val)
+    {
+        if (string.IsNullOrWhiteSpace(val)) return 0;
+        if (int.TryParse(val.Trim(), out int num)) return num;
+        return val.Trim().ToUpperInvariant() switch
+        {
+            "PIN_TOPLEFT" => 0,
+            "PIN_TOPRIGHT" => 1,
+            "PIN_BOTTOMLEFT" => 2,
+            "PIN_BOTTOMRIGHT" => 3,
+            "PIN_CENTER_TOP" => 4,
+            "PIN_CENTER_BOTTOM" => 5,
+            "PIN_CENTER_LEFT" => 6,
+            "PIN_CENTER_RIGHT" => 7,
+            _ => 0
+        };
+    }
+
+    private static double ParseDouble(string s, double fallback)
+    {
+        if (string.IsNullOrEmpty(s)) return 0;
+        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : fallback;
+    }
+
+    private sealed class RawControlState
+    {
+        public required VdfSectionNode Section { get; init; }
+        public required string SectionKey { get; init; }
+        public required string FieldName { get; init; }
+        public required string ControlName { get; init; }
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double W { get; set; }
+        public double H { get; set; }
+        public int ZPos { get; set; }
+        public bool Visible { get; set; }
+        public bool Enabled { get; set; }
+        public int Alpha { get; set; }
+        public string? PinToSibling { get; set; }
+        public int PinCornerToSibling { get; set; }
+        public int PinToSiblingCorner { get; set; }
+        public bool IsInherited { get; set; }
+    }
+}

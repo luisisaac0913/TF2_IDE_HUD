@@ -1,0 +1,32 @@
+<UserControl x:Class="Tf2HudIde.App.Controls.CrosshairPickerControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <Button x:Name="PickerBtn" Style="{StaticResource DuoSecondaryButton}" Padding="8,4"
+                Click="PickerBtn_Click" ToolTip="Elegir textura .vtf de Crosshair">
+            <StackPanel Orientation="Horizontal">
+                <Image x:Name="CurrentPreview" Width="16" Height="16" Margin="0,0,6,0"/>
+                <TextBlock x:Name="CurrentLabel" Text="xhair1" FontSize="11"/>
+            </StackPanel>
+        </Button>
+
+        <Popup x:Name="GalleryPopup" PlacementTarget="{Binding ElementName=PickerBtn}"
+               Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+            <Border Background="{DynamicResource BgSurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderBrushStrong}"
+                    BorderThickness="2,2,2,4" CornerRadius="14" Padding="12" Width="300" MaxHeight="340">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Galería de Crosshairs (.VTF)" FontWeight="ExtraBold" FontSize="12.5"
+                               Foreground="{DynamicResource DuoBlueBrush}" Margin="0,0,0,8"/>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <WrapPanel x:Name="ItemsPanel"/>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

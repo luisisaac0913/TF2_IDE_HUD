@@ -1,0 +1,17 @@
+# Build outputs & IDE caches
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+*.log
+*.zip
+
+# Local machine project registry & editable HUD copies
+ide-projects.json
+projects/
+
+# OS files
+Thumbs.db
+.DS_Store
