@@ -491,9 +491,11 @@ internal static class Program
         Assert(stNew.CheckedSuccessfully && stNew.IsUpdateAvailable && stNew.RemoteVersionLabel == "1122334",
             "Detected available remote GitHub commit update");
 
-        var stSame = GitHubUpdaterService.ParseCommitResponse(commitJson, "11223344556677889900aabbccddeeff", UpdateSourceMode.SourceGitBuild);
-        Assert(stSame.CheckedSuccessfully && !stSame.IsUpdateAvailable,
-            "Reported up-to-date when local SHA matches remote SHA");
+        var stSame = GitHubUpdaterService.ParseCommitResponse(commitJson, "11223344556677889900aabbccddeeff", UpdateSourceMode.SourceGitBuild, "feat/test");
+        Assert(stSame.CheckedSuccessfully && !stSame.IsUpdateAvailable && stSame.SummaryMessage.Contains("feat/test", StringComparison.Ordinal),
+            "Reported up-to-date on active branch when local SHA matches remote SHA");
+        Assert(!string.IsNullOrWhiteSpace(GitHubUpdaterService.GetCurrentBranch(Path.GetFullPath(Path.Combine(root, "..", "..")))),
+            "Resolved current active Git branch cleanly");
 
         var relJson = "{\"tag_name\":\"v3.2.0\",\"assets\":[{\"name\":\"Tf2HudStudio-v3.2.0.zip\",\"browser_download_url\":\"https://example.com/studio.zip\"}]}";
         var stRel = GitHubUpdaterService.ParseReleaseResponse(relJson, "3.1.0", UpdateSourceMode.ReleaseZip);

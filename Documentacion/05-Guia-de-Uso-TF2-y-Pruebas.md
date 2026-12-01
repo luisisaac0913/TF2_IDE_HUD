@@ -62,7 +62,7 @@ El proyecto `tests/Tf2HudIde.Tests` valida el comportamiento real del motor cont
 dotnet "c:\Users\luisi\Downloads\tf2-hud-ide\tests\Tf2HudIde.Tests\bin\Release\net11.0\Tf2HudIde.Tests.dll"
 ```
 
-### Suites incluidas (`114 aserciones` en `12` suites)
+### Suites incluidas (`115 aserciones` en `12` suites)
 1. **`VdfRoundTripTests`**: parsea y re-serializa los **312 archivos** (`.res` y `.vdf`) + **37 eventos** de `toonhudanimations.txt`, exigiendo igualdad exacta byte a byte.
 2. **`VdfSurgicalEditTests`**: verifica edición en sitio de `Crosshair1.wide` y `G_Slash` preservando comentarios (`// Crosshair1 size`) y condicionales `[$WINDOWS]` / `[!$WINDOWS]`.
 3. **`SchemeAndGuideTests`**: valida indexación de `G_*`, fuentes, bordes, `11` archivos `.ttf`, crosshairs y ciclo completo de modificación/diff/restauración contra `templates/toonhud-base/`.

@@ -40,6 +40,25 @@ public static class GitHubUpdaterService
     public static bool IsEditorRunning() =>
         Process.GetProcessesByName("Tf2HudIde").Length > 0;
 
+    public static bool IsRunningInsideLauncher() =>
+        Process.GetCurrentProcess().ProcessName.Equals("Tf2HudIde.Launcher", StringComparison.OrdinalIgnoreCase);
+
+    public static string GetCurrentBranch(string ideRoot)
+    {
+        var gitExe = HudProjectManager.FindGitExecutable();
+        if (gitExe != null && Directory.Exists(Path.Combine(ideRoot, ".git")))
+        {
+            var (exit, output) = RunProcessCapture(gitExe, "rev-parse --abbrev-ref HEAD", ideRoot);
+            if (exit == 0 && !string.IsNullOrWhiteSpace(output))
+            {
+                var branch = output.Trim();
+                if (!branch.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
+                    return branch;
+            }
+        }
+        return BranchName;
+    }
+
     public static string? GetLocalCommitHash(string ideRoot)
     {
         var gitExe = HudProjectManager.FindGitExecutable();
@@ -64,6 +83,7 @@ public static class GitHubUpdaterService
     {
         bool isSource = IsSourceWorkspace(ideRoot);
         var mode = isSource ? UpdateSourceMode.SourceGitBuild : UpdateSourceMode.ReleaseZip;
+        var branch = isSource ? GetCurrentBranch(ideRoot) : BranchName;
         var localFull = GetLocalCommitHash(ideRoot);
         var localShort = !string.IsNullOrWhiteSpace(localFull)
             ? (localFull.Length >= 7 ? localFull[..7] : localFull)
@@ -76,7 +96,7 @@ public static class GitHubUpdaterService
         {
             if (isSource)
             {
-                var commitUrl = $"https://api.github.com/repos/{RepoOwner}/{RepoName}/commits/{BranchName}";
+                var commitUrl = $"https://api.github.com/repos/{RepoOwner}/{RepoName}/commits/{Uri.EscapeDataString(branch)}";
                 using var req = new HttpRequestMessage(HttpMethod.Get, commitUrl);
                 req.Headers.UserAgent.Add(new ProductInfoHeaderValue("Tf2HudStudioLauncher", "3.0"));
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
@@ -86,10 +106,10 @@ public static class GitHubUpdaterService
                 if (!resp.IsSuccessStatusCode)
                 {
                     return new GitHubUpdateStatus(false, false, mode, localShort, "?",
-                        $"Error consultando GitHub ({(int)resp.StatusCode}).", null);
+                        $"Error consultando GitHub ({(int)resp.StatusCode}) en rama {branch}.", null);
                 }
 
-                return ParseCommitResponse(body, localFull, mode);
+                return ParseCommitResponse(body, localFull, mode, branch);
             }
             else
             {
@@ -116,8 +136,9 @@ public static class GitHubUpdaterService
         }
     }
 
-    public static GitHubUpdateStatus ParseCommitResponse(string json, string? localFullHash, UpdateSourceMode mode)
+    public static GitHubUpdateStatus ParseCommitResponse(string json, string? localFullHash, UpdateSourceMode mode, string? branchName = null)
     {
+        var activeBranch = string.IsNullOrWhiteSpace(branchName) ? BranchName : branchName.Trim();
         using var doc = JsonDocument.Parse(json);
         var sha = doc.RootElement.GetProperty("sha").GetString() ?? string.Empty;
         var shortSha = sha.Length >= 7 ? sha[..7] : sha;
@@ -136,8 +157,8 @@ public static class GitHubUpdaterService
                                !string.Equals(sha, localFullHash, StringComparison.OrdinalIgnoreCase);
 
         var summary = updateAvailable
-            ? $"Actualización disponible ({localShort} → {shortSha}): {msg}"
-            : $"Estás al día en rama {BranchName} ({shortSha}).";
+            ? $"Actualización en '{activeBranch}' ({localShort} → {shortSha}): {msg}"
+            : $"Estás al día en rama {activeBranch} ({shortSha}).";
 
         return new GitHubUpdateStatus(true, updateAvailable, mode, localShort, shortSha, summary, null);
     }
@@ -189,15 +210,20 @@ public static class GitHubUpdaterService
             if (gitExe == null)
                 return (false, "No se encontró git.exe (Visual Studio o PATH) para ejecutar git pull.");
 
-            log?.Report($"> git pull --ff-only origin {BranchName}");
-            var (gitExit, gitOut) = await Task.Run(() => RunProcessCapture(gitExe, $"pull --ff-only origin {BranchName}", ideRoot), ct);
+            var branch = GetCurrentBranch(ideRoot);
+            log?.Report($"> git pull --ff-only origin {branch}");
+            var (gitExit, gitOut) = await Task.Run(() => RunProcessCapture(gitExe, $"pull --ff-only origin {branch}", ideRoot), ct);
             if (!string.IsNullOrWhiteSpace(gitOut)) log?.Report(gitOut.Trim());
             if (gitExit != 0)
                 return (false, $"Error en git pull (código {gitExit}). Revisa cambios locales.");
 
-            log?.Report("> dotnet build Tf2HudIde.sln -c Release --nologo --disable-build-servers");
+            // Avoid MSB3027 lock when the updater itself is running from Tf2HudIde.Launcher.exe:
+            // compile the closed Editor project first; Launcher self-rebuilds after releasing its own lock.
+            bool inLauncher = IsRunningInsideLauncher();
+            var targetProject = inLauncher ? "src\\Tf2HudIde.App\\Tf2HudIde.App.csproj" : "Tf2HudIde.sln";
+            log?.Report($"> dotnet build \"{targetProject}\" -c Release --nologo --disable-build-servers");
             var (buildExit, buildOut) = await Task.Run(() =>
-                RunProcessCapture("dotnet", "build \"Tf2HudIde.sln\" -c Release --nologo --disable-build-servers", ideRoot), ct);
+                RunProcessCapture("dotnet", $"build \"{targetProject}\" -c Release --nologo --disable-build-servers", ideRoot), ct);
             if (!string.IsNullOrWhiteSpace(buildOut)) log?.Report(buildOut.Trim());
             if (buildExit != 0)
                 return (false, $"Error compilando actualización (código {buildExit}).");
@@ -206,7 +232,9 @@ public static class GitHubUpdaterService
             if (!string.IsNullOrEmpty(newHead))
                 File.WriteAllText(Path.Combine(ideRoot, "version.txt"), newHead);
 
-            return (true, "Actualización descargada desde GitHub y compilada en Release correctamente.");
+            return (true, inLauncher
+                ? "Editor actualizado y compilado. Reiniciando Launcher para finalizar..."
+                : "Actualización descargada desde GitHub y compilada en Release correctamente.");
         }
 
         if (string.IsNullOrWhiteSpace(status.DownloadUrl))
@@ -248,6 +276,35 @@ public static class GitHubUpdaterService
             if (File.Exists(tempZip)) File.Delete(tempZip);
             if (Directory.Exists(tempStage)) Directory.Delete(tempStage, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// Spawns a detached helper process that waits for <paramref name="launcherPid"/> to exit,
+    /// rebuilds <c>Tf2HudIde.Launcher.csproj</c> (unlocked), and relaunches the updated Launcher.
+    /// </summary>
+    public static void ScheduleLauncherRebuildAndRestart(string ideRoot, int launcherPid)
+    {
+        var launcherProj = Path.Combine(ideRoot, "src", "Tf2HudIde.Launcher", "Tf2HudIde.Launcher.csproj");
+        var launcherExe = Path.Combine(ideRoot, "src", "Tf2HudIde.Launcher", "bin", "Release", "net11.0-windows", "Tf2HudIde.Launcher.exe");
+        if (!File.Exists(launcherProj)) return;
+
+        var escapedProj = launcherProj.Replace("'", "''");
+        var escapedExe = launcherExe.Replace("'", "''");
+        var script = $@"
+$p = Get-Process -Id {launcherPid} -ErrorAction SilentlyContinue
+if ($p) {{ $p.WaitForExit(8000) | Out-Null }}
+Start-Sleep -Milliseconds 300
+dotnet build '{escapedProj}' -c Release --nologo --disable-build-servers | Out-Null
+if (Test-Path '{escapedExe}') {{ Start-Process -FilePath '{escapedExe}' -ArgumentList '--handoff' }}
+";
+        var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            Arguments = $"-NoProfile -WindowStyle Hidden -EncodedCommand {encoded}",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        });
     }
 
     private static (int ExitCode, string Output) RunProcessCapture(string fileName, string arguments, string workDir)
