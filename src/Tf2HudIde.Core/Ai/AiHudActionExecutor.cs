@@ -79,11 +79,16 @@ public static class AiHudActionExecutor
 
                     if (action.DeltaX.HasValue || action.DeltaY.HasValue)
                     {
+                        double dx = action.DeltaX ?? 0;
+                        double dy = action.DeltaY ?? 0;
+                        if (double.IsNaN(dx) || double.IsInfinity(dx) || double.IsNaN(dy) || double.IsInfinity(dy))
+                            break;
+
                         HudControlGrouping.MoveControlGroup(
                             root,
                             action.ControlKey.Trim(),
-                            action.DeltaX ?? 0,
-                            action.DeltaY ?? 0,
+                            dx,
+                            dy,
                             vw,
                             vh,
                             minmode);
@@ -120,7 +125,12 @@ public static class AiHudActionExecutor
                 {
                     var rel = ResolveTargetRelativeFile(action.TargetFile, action.ControlKey);
                     var full = ResolveSafePath(canonicalRoot, rel);
-                    if (full == null || !File.Exists(full) || string.IsNullOrWhiteSpace(action.ControlKey) || !action.ScaleRatio.HasValue) break;
+                    if (full == null || !File.Exists(full) || string.IsNullOrWhiteSpace(action.ControlKey) ||
+                        !action.ScaleRatio.HasValue ||
+                        double.IsNaN(action.ScaleRatio.Value) ||
+                        double.IsInfinity(action.ScaleRatio.Value) ||
+                        action.ScaleRatio.Value <= 0.1)
+                        break;
 
                     var doc = VdfParser.ParseFile(full);
                     var root = doc.PrimarySection;
@@ -156,12 +166,16 @@ public static class AiHudActionExecutor
                     var sec = doc.PrimarySection?.FindSectionRecursive(action.ControlKey.Trim());
                     if (sec == null) break;
 
-                    var existingProp = sec.GetProperty(action.PropertyKey.Trim(), minmode);
-                    sec.SetOrAddProperty(action.PropertyKey.Trim(), action.PropertyValue, existingProp?.Condition);
+                    var cleanKey = SanitizeVdfToken(action.PropertyKey);
+                    var cleanVal = SanitizeVdfToken(action.PropertyValue);
+                    if (string.IsNullOrWhiteSpace(cleanKey)) break;
+
+                    var existingProp = sec.GetProperty(cleanKey, minmode);
+                    sec.SetOrAddProperty(cleanKey, cleanVal, existingProp?.Condition);
                     File.WriteAllText(full, doc.ToText());
                     applied++;
                     touched.Add(rel);
-                    logs.Add($"{action.ControlKey}.{action.PropertyKey} = \"{action.PropertyValue}\"");
+                    logs.Add($"{action.ControlKey}.{cleanKey} = \"{cleanVal}\"");
                     break;
                 }
             }
@@ -186,6 +200,14 @@ public static class AiHudActionExecutor
 
         return "resource/ui/hudplayerhealth.res";
     }
+
+    private static string SanitizeVdfToken(string raw) =>
+        raw.Replace("\r", string.Empty)
+           .Replace("\n", " ")
+           .Replace("\"", string.Empty)
+           .Replace("{", string.Empty)
+           .Replace("}", string.Empty)
+           .Trim();
 
     private static string? ResolveSafePath(string canonicalRootWithSep, string relativePath)
     {

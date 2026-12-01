@@ -255,6 +255,14 @@ public static class GitHubUpdaterService
                 await resp.Content.CopyToAsync(fs, ct);
 
             ZipFile.ExtractToDirectory(tempZip, tempStage, overwriteFiles: true);
+            var sourceRoot = tempStage;
+            if (Directory.GetFiles(tempStage).Length == 0)
+            {
+                var subDirs = Directory.GetDirectories(tempStage);
+                if (subDirs.Length == 1)
+                    sourceRoot = subDirs[0];
+            }
+
             bool inLauncher = IsRunningInsideLauncher();
             var pendingDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -262,9 +270,9 @@ public static class GitHubUpdaterService
             if (Directory.Exists(pendingDir))
                 Directory.Delete(pendingDir, recursive: true);
 
-            foreach (var file in Directory.GetFiles(tempStage, "*.*", SearchOption.AllDirectories))
+            foreach (var file in Directory.GetFiles(sourceRoot, "*.*", SearchOption.AllDirectories))
             {
-                var rel = Path.GetRelativePath(tempStage, file).Replace('\\', '/');
+                var rel = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
                 if (rel.StartsWith("projects/", StringComparison.OrdinalIgnoreCase) ||
                     rel.Equals("ide-projects.json", StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -300,6 +308,10 @@ public static class GitHubUpdaterService
 
             File.WriteAllText(Path.Combine(ideRoot, "version.txt"), status.RemoteVersionLabel);
             return (true, $"Release {status.RemoteVersionLabel} instalada correctamente.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Error descargando o extrayendo actualización: {ex.Message}");
         }
         finally
         {

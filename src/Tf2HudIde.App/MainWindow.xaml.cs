@@ -286,6 +286,8 @@ public partial class MainWindow : Window
         ModifiedVsBasePill.Visibility = Visibility.Collapsed;
         ShowInspectorEmpty();
         UpdateUndoRedoButtons();
+        RefreshDeployStatus();
+        RefreshSoundDeployStatus();
         AiChatPanel.RefreshContextBadge();
     }
 
@@ -2554,7 +2556,9 @@ public partial class MainWindow : Window
         AppendNetConLog(msg);
         SetDirty(false);
         RefreshSchemeAndFiles();
-        if (_activeFilePath != null && File.Exists(_activeFilePath))
+        if (_isCompositeHudView)
+            ShowCompositeHud();
+        else if (_activeFilePath != null && File.Exists(_activeFilePath))
             OpenFile(_activeFilePath);
         if (_netCon.IsConnected)
             _netCon.RequestReloadSchemeDebounced();
@@ -2577,18 +2581,7 @@ public partial class MainWindow : Window
         if (!Directory.Exists(sampleProject) && Directory.Exists(_baseTemplateRoot))
             _projectManager?.CreateNewHudProject(_baseTemplateRoot, sampleProject, "mi-tf2hud", HudEditorMode.BasicVisual);
 
-        // 5. VS 2026 Start Hub (Recent HUDs + Comenzar)
-        ApplyTheme(true);
-        ShowStartHub();
-        await WaitForUiRenderAsync();
-        SaveVisualPng(Path.Combine(outDir, "05-start-hub-proyectos.png"));
-
-        // 6. New HUD Wizard (Nombre + Básica vs Avanzada)
-        StartHub.ShowWizard();
-        await WaitForUiRenderAsync();
-        SaveVisualPng(Path.Combine(outDir, "06-wizard-nuevo-hud.png"));
-
-        // Enter IDE workspace cleanly: load sampleProject in BasicVisual, preview base read-only for pristine shot 07
+        // 5 & 6 belong to Tf2HudIde.Launcher (--render-guide-hub); render IDE workspace screens directly
         EnterIdeWorkspace();
         var activeSample = Directory.Exists(sampleProject) ? sampleProject : _baseTemplateRoot;
         LoadProject(activeSample, HudEditorMode.BasicVisual);
