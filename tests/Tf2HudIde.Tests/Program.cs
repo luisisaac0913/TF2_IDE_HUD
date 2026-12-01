@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Tf2HudIde.Core.Ai;
 using Tf2HudIde.Core.Assets;
+using Tf2HudIde.Core.Bridge;
 using Tf2HudIde.Core.Editing;
 using Tf2HudIde.Core.Layout;
 using Tf2HudIde.Core.Packaging;
@@ -33,6 +34,7 @@ internal static class Program
         RunSuite("HudGroupingAndCompositeTests (Shadow group move, font+box scale, composite HUD)", () => TestHudGroupingAndComposite(templateRoot));
         RunSuite("StudioV3AndAiActionsTests (Palettes, .ttf fonts, single restore, overlaps, AI BYOK)", () => TestStudioV3AndAiActions(templateRoot));
         RunSuite("LauncherAndUpdaterTests (CLI launch options, GitHub commits/releases, HUD git init)", () => TestLauncherAndUpdater(templateRoot));
+        RunSuite("Tf2FidelityAndAssetsTests (VPK reader, VTF encoder, Anim sim, Scoreboard/Menu presets, WAV)", () => TestTf2FidelityAndAssets(templateRoot));
 
         Console.WriteLine();
         Console.WriteLine($"TOTAL: {_passed} passed, {_failed} failed.");
@@ -550,6 +552,121 @@ internal static class Program
         using var handoff = SingleAppInstanceGuard.TryAcquire(TimeSpan.FromSeconds(3), testMutex);
         Assert(handoff != null, "Handoff acquired shared mutex cleanly after previous instance released it");
         holderTask.Wait(TimeSpan.FromSeconds(5));
+    }
+
+    private static void TestTf2FidelityAndAssets(string root)
+    {
+        // 1. VtfEncoder -> VtfDecoder lossless BGRA8888 round-trip + VMT generation
+        Assert(VtfEncoder.NearestPowerOfTwoClamped(1920, 1024) == 1024, "Clamped 1920px to 1024 power-of-two");
+        Assert(VtfEncoder.NearestPowerOfTwoClamped(500, 1024) == 512, "Snapped 500px to 512 power-of-two");
+
+        int w = 64, h = 32;
+        var srcPixels = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++)
+        {
+            srcPixels[i * 4 + 0] = (byte)(i % 256); // B
+            srcPixels[i * 4 + 1] = (byte)((i * 3) % 256); // G
+            srcPixels[i * 4 + 2] = 210; // R
+            srcPixels[i * 4 + 3] = 255; // A
+        }
+        var encodedVtf = VtfEncoder.EncodeBgra8888(w, h, srcPixels);
+        var decodedVtf = VtfDecoder.Decode(encodedVtf);
+        Assert(decodedVtf != null && decodedVtf.Width == w && decodedVtf.Height == h &&
+               decodedVtf.Bgra32Pixels[0] == srcPixels[0] && decodedVtf.Bgra32Pixels[2] == 210,
+            "VtfEncoder -> VtfDecoder round-trip preserved BGRA8888 pixels");
+
+        var vmt = VtfEncoder.GenerateUnlitVmt("materials/console/custom_bg.vtf");
+        Assert(vmt.Contains("\"$basetexture\"", StringComparison.Ordinal) && vmt.Contains("console/custom_bg", StringComparison.Ordinal),
+            "Generated valid UnlitGeneric .VMT");
+
+        // 2. VPK Archive Reader against TF2 installation (if present locally)
+        if (VpkArchiveReader.IsValidTf2Dir(VpkArchiveReader.DefaultTf2Dir))
+        {
+            var upwardImg = VpkArchiveReader.TryLoadTf2Backdrop(VpkArchiveReader.DefaultTf2Dir, "MapUpward", out _);
+            Assert(upwardImg != null && upwardImg.Width >= 256 && upwardImg.Height >= 256,
+                "Extracted & decoded real pl_upward backdrop from TF2 VPK");
+
+            var badlandsImg = VpkArchiveReader.TryLoadTf2Backdrop(VpkArchiveReader.DefaultTf2Dir, "MapBadlands", out _);
+            Assert(badlandsImg != null && badlandsImg.Width >= 128,
+                "Extracted & decoded real cp_badlands backdrop from TF2 VPK");
+        }
+
+        // 3. HudAnimationSimulator evaluation & lossless update
+        var animDoc = HudAnimationsParser.ParseFile(Path.Combine(root, "scripts", "toonhudanimations.txt"));
+        var scheme = SchemeIndexer.Build(root);
+        var dyingFrame = HudAnimationSimulator.Evaluate(animDoc, scheme, "HudHealthDyingPulse", 0.25, (255, 60, 60, 255));
+        Assert(dyingFrame.FgColorOverrides.ContainsKey("PlayerStatusHealthValue") &&
+               dyingFrame.AlphaOverrides.ContainsKey("PlayerStatusHealthBonusImage"),
+            "Evaluated live FgColor and Alpha keyframes for HudHealthDyingPulse");
+
+        // 4. Scoreboard & MainMenu presets + VTF write + WAV deployer in temp HUD workspace
+        var tempDir = Path.Combine(Path.GetTempPath(), "tf2fid_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var mgr = new HudProjectManager(tempDir);
+            var dest = Path.Combine(tempDir, "FidHud");
+            var (ok, _, _) = mgr.CreateNewHudProject(root, dest, "FidHud", HudEditorMode.BasicVisual);
+            Assert(ok, "Created temp HUD for fidelity tests");
+
+            var (vtfPath, vmtPath, hudRef) = VtfEncoder.WriteTextureAndMaterial(dest, "console", "My Custom BG!", w, h, srcPixels);
+            Assert(File.Exists(vtfPath) && File.Exists(vmtPath) && hudRef == "../console/my_custom_bg",
+                "Wrote custom .vtf + .vmt inside HUD materials/console/");
+            Assert(VtfEncoder.ApplyMainMenuBackground(dest, hudRef), "Linked custom VTF to mainmenuoverride.res Background");
+
+            var (sbOk, _) = HudZonePresetsService.ApplyScoreboardPreset(dest, ScoreboardPresetKind.Comp6v6);
+            Assert(sbOk && HudZonePresetsService.SetScoreboardOpacity(dest, 180), "Applied Scoreboard 6v6 preset & opacity");
+
+            var (menuOk, _) = HudZonePresetsService.ApplyMainMenuPreset(dest, MainMenuPresetKind.CustomBackgroundActive);
+            Assert(menuOk && HudZonePresetsService.SetMainMenuOverlayOpacity(dest, 85), "Applied MainMenu preset & overlay opacity");
+
+            var animPath = Path.Combine(dest, "scripts", "toonhudanimations.txt");
+            Assert(HudAnimationSimulator.UpdateEventColorAndSpeed(animPath, "HudHealthDyingPulse", "255 90 90 255", 1.5),
+                "Saved edited animation color & speed losslessly");
+
+            // 5. WAV validator & Hitsound/Killsound deployer
+            Assert(!Tf2SoundDeployer.ValidateWavBytes([1, 2, 3, 4]).IsValidWav, "Rejected invalid non-WAV payload");
+
+            var validWav = BuildMinimalPcmWavBytes(sampleRate: 44100, bitsPerSample: 16, channels: 1, samples: 4410);
+            var wavVal = Tf2SoundDeployer.ValidateWavBytes(validWav);
+            Assert(wavVal.IsValidWav && wavVal.IsTf2Safe && wavVal.SampleRate == 44100,
+                "Validated 16-bit 44100Hz PCM WAV for TF2");
+
+            var srcWav = Path.Combine(tempDir, "ding.wav");
+            File.WriteAllBytes(srcWav, validWav);
+            var (instOk, _, _) = Tf2SoundDeployer.InstallSound(dest, srcWav, Tf2SoundSlot.Hitsound);
+            Assert(instOk && File.Exists(Tf2SoundDeployer.GetSlotAbsolutePath(dest, Tf2SoundSlot.Hitsound)),
+                "Deployed hitsound.wav to sound/ui/hitsound.wav");
+            Assert(Tf2SoundDeployer.RemoveSound(dest, Tf2SoundSlot.Hitsound), "Removed hitsound.wav cleanly");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                foreach (var f in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static byte[] BuildMinimalPcmWavBytes(int sampleRate, short bitsPerSample, short channels, int samples)
+    {
+        int dataSize = samples * channels * (bitsPerSample / 8);
+        var buf = new byte[44 + dataSize];
+        System.Text.Encoding.ASCII.GetBytes("RIFF", buf.AsSpan(0, 4));
+        BitConverter.TryWriteBytes(buf.AsSpan(4, 4), 36 + dataSize);
+        System.Text.Encoding.ASCII.GetBytes("WAVE", buf.AsSpan(8, 4));
+        System.Text.Encoding.ASCII.GetBytes("fmt ", buf.AsSpan(12, 4));
+        BitConverter.TryWriteBytes(buf.AsSpan(16, 4), 16);
+        BitConverter.TryWriteBytes(buf.AsSpan(20, 2), (short)1); // PCM
+        BitConverter.TryWriteBytes(buf.AsSpan(22, 2), channels);
+        BitConverter.TryWriteBytes(buf.AsSpan(24, 4), sampleRate);
+        BitConverter.TryWriteBytes(buf.AsSpan(28, 4), sampleRate * channels * (bitsPerSample / 8));
+        BitConverter.TryWriteBytes(buf.AsSpan(32, 2), (short)(channels * (bitsPerSample / 8)));
+        BitConverter.TryWriteBytes(buf.AsSpan(34, 2), bitsPerSample);
+        System.Text.Encoding.ASCII.GetBytes("data", buf.AsSpan(36, 4));
+        BitConverter.TryWriteBytes(buf.AsSpan(40, 4), dataSize);
+        return buf;
     }
 
     private sealed class FakeGeminiFallbackHandler : HttpMessageHandler

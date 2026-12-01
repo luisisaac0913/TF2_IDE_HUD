@@ -12,6 +12,12 @@ public enum HudMockState
     UberReady
 }
 
+public enum HudTeamPreview
+{
+    Red,
+    Blue
+}
+
 public sealed class FontPreviewLoader
 {
     private readonly Dictionary<string, FontFamily> _customFamilies = new(StringComparer.OrdinalIgnoreCase);
@@ -29,22 +35,33 @@ public sealed class FontPreviewLoader
         }
     }
 
-    public void LoadFromProject(string projectRoot)
+    public void LoadFromProject(string projectRoot, string? tf2Dir = null)
     {
         _customFamilies.Clear();
-        var fontsDir = Path.Combine(projectRoot, "resource", "fonts");
-        if (!Directory.Exists(fontsDir)) return;
+        RegisterTtfFolder(Path.Combine(projectRoot, "resource", "fonts"));
+        RegisterTtfFolder(Path.Combine(projectRoot, "resource"));
 
-        foreach (var ttfPath in Directory.GetFiles(fontsDir, "*.ttf"))
+        if (!string.IsNullOrWhiteSpace(tf2Dir))
+            RegisterTtfFolder(Path.Combine(tf2Dir, "resource"));
+    }
+
+    private void RegisterTtfFolder(string folder)
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (var ttfPath in Directory.GetFiles(folder, "*.ttf"))
         {
             try
             {
                 var glyph = new GlyphTypeface(new Uri(ttfPath, UriKind.Absolute));
                 var familyName = glyph.FamilyNames.Values.FirstOrDefault() ?? Path.GetFileNameWithoutExtension(ttfPath);
-                var uriBase = new Uri(fontsDir.TrimEnd('\\', '/') + "/", UriKind.Absolute);
+                var uriBase = new Uri(folder.TrimEnd('\\', '/') + "/", UriKind.Absolute);
                 var ff = new FontFamily(uriBase, $"./#{familyName}");
-                _customFamilies[familyName] = ff;
-                _customFamilies[Path.GetFileNameWithoutExtension(ttfPath)] = ff;
+                _customFamilies.TryAdd(familyName, ff);
+                _customFamilies.TryAdd(Path.GetFileNameWithoutExtension(ttfPath), ff);
+
+                // Register space/no-space aliases (e.g. "TF2Build" -> "TF2 Build")
+                var compact = familyName.Replace(" ", string.Empty, StringComparison.Ordinal);
+                _customFamilies.TryAdd(compact, ff);
             }
             catch
             {
@@ -57,14 +74,23 @@ public sealed class FontPreviewLoader
     {
         if (!string.IsNullOrWhiteSpace(schemeFontFamilyName))
         {
-            if (_customFamilies.TryGetValue(schemeFontFamilyName.Trim(), out var ff))
+            var trimmed = schemeFontFamilyName.Trim();
+            if (_customFamilies.TryGetValue(trimmed, out var ff))
                 return ff;
-            return new FontFamily(schemeFontFamilyName.Trim());
+
+            var compact = trimmed.Replace(" ", string.Empty, StringComparison.Ordinal);
+            if (_customFamilies.TryGetValue(compact, out var ffCompact))
+                return ffCompact;
+
+            return new FontFamily(trimmed);
         }
         return new FontFamily("Segoe UI Variable Text, Segoe UI");
     }
 
-    public static string GetMockDisplayText(SolvedControlBox box, HudMockState state = HudMockState.Normal)
+    public static string GetMockDisplayText(
+        SolvedControlBox box,
+        HudMockState state = HudMockState.Normal,
+        HudTeamPreview team = HudTeamPreview.Red)
     {
         var label = box.LabelText ?? string.Empty;
         var key = box.FieldName;
@@ -94,9 +120,19 @@ public sealed class FontPreviewLoader
             key.Contains("ChargeLabel", StringComparison.OrdinalIgnoreCase))
             return state == HudMockState.UberReady ? "100%" : "68%";
         if (label.Contains("%targetname%", StringComparison.OrdinalIgnoreCase))
-            return "Medic";
+            return team == HudTeamPreview.Red ? "Medic (RED)" : "Medic (BLU)";
         if (label.Contains("%targetdata%", StringComparison.OrdinalIgnoreCase))
             return "150 HP · Über 84%";
+        if (label.Contains("%blueteamname%", StringComparison.OrdinalIgnoreCase))
+            return "BLU";
+        if (label.Contains("%redteamname%", StringComparison.OrdinalIgnoreCase))
+            return "RED";
+        if (label.Contains("%blueteamscore%", StringComparison.OrdinalIgnoreCase))
+            return "2";
+        if (label.Contains("%redteamscore%", StringComparison.OrdinalIgnoreCase))
+            return "3";
+        if (label.Contains("%server%", StringComparison.OrdinalIgnoreCase))
+            return "cp_badlands · 24/24";
         if (label.Contains("%Metal%", StringComparison.OrdinalIgnoreCase))
             return "200";
         if (label.Contains("%Time%", StringComparison.OrdinalIgnoreCase))

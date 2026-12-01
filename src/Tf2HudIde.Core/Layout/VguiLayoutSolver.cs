@@ -27,7 +27,13 @@ public sealed record SolvedControlBox(
     bool IsInheritedFromBase,
     int SourceLine,
     IReadOnlyList<SolvedControlBox> Children,
-    string? SourceFilePath = null
+    string? SourceFilePath = null,
+    string? BorderName = null,
+    string? TeamBgRed = null,
+    string? TeamBgBlue = null,
+    int TextInsetX = 0,
+    int TextInsetY = 0,
+    bool PaintBackground = true
 );
 
 public sealed class VguiLayoutSolver
@@ -108,7 +114,7 @@ public sealed class VguiLayoutSolver
             }
         }
 
-        return combined;
+        return [.. combined.OrderBy(b => b.ZPos)];
     }
 
     /// <summary>
@@ -356,6 +362,10 @@ public sealed class VguiLayoutSolver
                 ? SolveSectionChildren(sec, Math.Max(1, item.W), Math.Max(1, item.H), minmode, platform, inheritedKeys, sourceFilePath)
                 : [];
 
+            var paintBgRaw = sec.GetValue("paintbackground", minmode, platform);
+            bool paintBg = string.IsNullOrWhiteSpace(paintBgRaw) || paintBgRaw == "1" ||
+                           paintBgRaw.Equals("true", StringComparison.OrdinalIgnoreCase);
+
             result.Add(new SolvedControlBox(
                 item.SectionKey,
                 item.FieldName,
@@ -369,8 +379,12 @@ public sealed class VguiLayoutSolver
                 item.Enabled,
                 item.Alpha,
                 sec.GetValue("fillcolor", minmode, platform),
-                sec.GetValue("fgcolor", minmode, platform) ?? sec.GetValue("defaultFgColor_override", minmode, platform),
-                sec.GetValue("bgcolor", minmode, platform) ?? sec.GetValue("defaultBgColor_override", minmode, platform),
+                sec.GetValue("fgcolor_override", minmode, platform)
+                    ?? sec.GetValue("fgcolor", minmode, platform)
+                    ?? sec.GetValue("defaultFgColor_override", minmode, platform),
+                sec.GetValue("bgcolor_override", minmode, platform)
+                    ?? sec.GetValue("bgcolor", minmode, platform)
+                    ?? sec.GetValue("defaultBgColor_override", minmode, platform),
                 sec.GetValue("labelText", minmode, platform),
                 sec.GetValue("font", minmode, platform),
                 sec.GetValue("textAlignment", minmode, platform),
@@ -379,7 +393,13 @@ public sealed class VguiLayoutSolver
                 item.IsInherited,
                 sec.Line,
                 children,
-                sourceFilePath));
+                sourceFilePath,
+                sec.GetValue("border", minmode, platform),
+                sec.GetValue("teambg_2", minmode, platform),
+                sec.GetValue("teambg_3", minmode, platform),
+                (int)ParseDouble(sec.GetValue("textinsetx", minmode, platform) ?? "0", 0),
+                (int)ParseDouble(sec.GetValue("textinsety", minmode, platform) ?? "0", 0),
+                paintBg));
         }
 
         return result;

@@ -378,6 +378,56 @@
                                     </Button>
                                 </StackPanel>
                             </Border>
+
+                            <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <TextBlock Text="Carpeta Local de Team Fortress 2 (tf/)" FontWeight="Bold" FontSize="12"/>
+                                    <TextBlock Text="Usada para leer mapas VPK y fuentes oficiales .ttf del juego sin copiarlos al repo."
+                                               TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,6"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="Tf2DirBox" Style="{StaticResource DuoInputBox}" IsReadOnly="True" FontSize="11"/>
+                                        <Button Grid.Column="1" Style="{StaticResource DuoSecondaryButton}" Content="..." Padding="8,4" Margin="4,0,0,0"
+                                                Click="PickTf2Dir_Click" ToolTip="Seleccionar carpeta tf/ de Team Fortress 2"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <TextBlock Text="Hitsounds y Killsounds (.WAV)" FontWeight="Bold" FontSize="12"
+                                               Foreground="{DynamicResource DuoOrangeBrush}"/>
+                                    <TextBlock Text="Instala sonido PCM 16-bit en sound/ui/ del HUD conectado."
+                                               TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,8"/>
+
+                                    <TextBlock Text="Hitsound (impacto)" FontWeight="SemiBold" FontSize="11.5"/>
+                                    <TextBlock x:Name="HitsoundStatusText" Text="Sin personalizar" FontSize="10.5"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <Button Style="{StaticResource DuoBlueButton}" Content="Importar .WAV" Padding="8,4" FontSize="11" Margin="0,0,4,2" Click="ImportHitsound_Click"/>
+                                        <Button Style="{StaticResource DuoSecondaryButton}" Content="▶ Probar" Padding="8,4" FontSize="11" Margin="0,0,4,2" Click="PlayHitsound_Click"/>
+                                        <Button Style="{StaticResource DuoSecondaryButton}" Content="✕" Padding="7,4" FontSize="11" Margin="0,0,0,2" Click="ClearHitsound_Click" ToolTip="Eliminar hitsound.wav del HUD"/>
+                                    </WrapPanel>
+
+                                    <TextBlock Text="Killsound (eliminación)" FontWeight="SemiBold" FontSize="11.5"/>
+                                    <TextBlock x:Name="KillsoundStatusText" Text="Sin personalizar" FontSize="10.5"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <Button Style="{StaticResource DuoGreenButton}" Content="Importar .WAV" Padding="8,4" FontSize="11" Margin="0,0,4,2" Click="ImportKillsound_Click"/>
+                                        <Button Style="{StaticResource DuoSecondaryButton}" Content="▶ Probar" Padding="8,4" FontSize="11" Margin="0,0,4,2" Click="PlayKillsound_Click"/>
+                                        <Button Style="{StaticResource DuoSecondaryButton}" Content="✕" Padding="7,4" FontSize="11" Margin="0,0,0,2" Click="ClearKillsound_Click" ToolTip="Eliminar killsound.wav del HUD"/>
+                                    </WrapPanel>
+
+                                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="8,4" FontSize="11"
+                                            Click="EnableHitsoundsNetCon_Click"
+                                            ToolTip="Envía tf_dingalingaling 1 y tf_dingalingaling_lasthit 1 a TF2 por NetCon">
+                                        <TextBlock Text="Activar dingaling en TF2 (NetCon)"/>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
@@ -521,27 +571,52 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <!-- Canvas Simulator + Backdrop + Center Crosshair Toolbar -->
+                        <!-- Canvas Simulator + Backdrop + Team + Live Animation + Center Crosshair Toolbar -->
                         <Border Grid.Row="0" Background="{DynamicResource BgSurfaceAltBrush}"
                                 BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="0,0,0,1" Padding="8,4">
-                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="ESTADO:" FontSize="10" FontWeight="ExtraBold"
-                                           Foreground="{DynamicResource DuoBlueBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <RadioButton x:Name="SimNormalBtn" Content="Normal" Style="{StaticResource DuoPillToggle}" GroupName="SimState" IsChecked="True" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="Normal"/>
-                                <RadioButton x:Name="SimLowHpBtn" Content="Vida Crítica" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="LowHealth"/>
-                                <RadioButton x:Name="SimOverhealBtn" Content="Overheal" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="Overheal"/>
-                                <RadioButton x:Name="SimUberBtn" Content="Über 100%" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="UberReady"/>
+                            <StackPanel>
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="ESTADO:" FontSize="10" FontWeight="ExtraBold"
+                                               Foreground="{DynamicResource DuoBlueBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <RadioButton x:Name="SimNormalBtn" Content="Normal" Style="{StaticResource DuoPillToggle}" GroupName="SimState" IsChecked="True" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="Normal"/>
+                                    <RadioButton x:Name="SimLowHpBtn" Content="Vida Crítica" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="LowHealth"/>
+                                    <RadioButton x:Name="SimOverhealBtn" Content="Overheal" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="Overheal"/>
+                                    <RadioButton x:Name="SimUberBtn" Content="Über 100%" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="UberReady"/>
 
-                                <TextBlock Text="FONDO:" FontSize="10" FontWeight="ExtraBold"
-                                           Foreground="{DynamicResource DuoPurpleBrush}" VerticalAlignment="Center" Margin="8,0,4,0"/>
-                                <RadioButton x:Name="BgGridBtn" Content="Cuadrícula" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" IsChecked="True" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="Grid"/>
-                                <RadioButton x:Name="BgSkyBtn" Content="Claro" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="BrightSky"/>
-                                <RadioButton x:Name="BgDarkBtn" Content="Oscuro" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="DarkMap"/>
+                                    <TextBlock Text="EQUIPO:" FontSize="10" FontWeight="ExtraBold"
+                                               Foreground="{DynamicResource DuoRedBrush}" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                                    <RadioButton x:Name="TeamRedBtn" Content="RED" Style="{StaticResource DuoPillToggle}" GroupName="TeamPreview" IsChecked="True" FontSize="10.5" Padding="7,2" Margin="1.5" Click="TeamPreview_Click" Tag="Red"/>
+                                    <RadioButton x:Name="TeamBlueBtn" Content="BLU" Style="{StaticResource DuoPillToggle}" GroupName="TeamPreview" FontSize="10.5" Padding="7,2" Margin="1.5" Click="TeamPreview_Click" Tag="Blue"/>
 
-                                <ToggleButton x:Name="CenterCrosshairToggle" Content="+ Mira Centro" Style="{StaticResource DuoPillToggle}"
-                                              FontSize="10.5" Padding="7,2" Margin="6,1.5,1.5,1.5" Click="CenterCrosshairToggle_Click"
-                                              ToolTip="Mostrar la Mira Principal en el centro exacto del lienzo"/>
-                            </WrapPanel>
+                                    <TextBlock Text="FONDO:" FontSize="10" FontWeight="ExtraBold"
+                                               Foreground="{DynamicResource DuoPurpleBrush}" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                                    <RadioButton x:Name="BgGridBtn" Content="Cuadrícula" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" IsChecked="True" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="Grid"/>
+                                    <RadioButton x:Name="BgSkyBtn" Content="Claro" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="BrightSky"/>
+                                    <RadioButton x:Name="BgDarkBtn" Content="Oscuro" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="DarkMap"/>
+                                    <RadioButton x:Name="BgUpwardBtn" Content="pl_upward" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="MapUpward"/>
+                                    <RadioButton x:Name="BgBadlandsBtn" Content="cp_badlands" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="MapBadlands"/>
+                                    <Button x:Name="CanvasTf2DirBtn" Content="tf/" Style="{StaticResource DuoSecondaryButton}" FontSize="10" Padding="6,2" Margin="2,1.5"
+                                            Click="PickTf2Dir_Click" ToolTip="Configurar ruta local de Team Fortress 2 (tf/)"/>
+
+                                    <ToggleButton x:Name="CenterCrosshairToggle" Content="+ Mira Centro" Style="{StaticResource DuoPillToggle}"
+                                                  FontSize="10.5" Padding="7,2" Margin="6,1.5,1.5,1.5" Click="CenterCrosshairToggle_Click"
+                                                  ToolTip="Mostrar la Mira Principal en el centro exacto del lienzo"/>
+                                </WrapPanel>
+
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,0">
+                                    <TextBlock Text="ANIMACIÓN:" FontSize="10" FontWeight="ExtraBold"
+                                               Foreground="{DynamicResource DuoGreenBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <ComboBox x:Name="SimAnimEventCombo" Width="148" FontSize="10.5" Margin="0,1,4,1"
+                                              SelectionChanged="SimAnimEventCombo_SelectionChanged"/>
+                                    <ToggleButton x:Name="SimAnimPlayBtn" Content="▶ Simular" Style="{StaticResource DuoPillToggle}"
+                                                  FontSize="10.5" Padding="8,2" Margin="1.5" Click="SimAnimPlay_Click"/>
+                                    <ComboBox x:Name="SimAnimSpeedCombo" Width="62" FontSize="10.5" Margin="4,1,4,1"/>
+                                    <TextBlock Text="Color:" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="4,0,4,0"/>
+                                    <controls:DuoColorPickerControl x:Name="SimAnimColorPicker" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <Button Style="{StaticResource DuoSecondaryButton}" Content="Guardar Anim" FontSize="10" Padding="7,2" Margin="2,1"
+                                            Click="SimAnimSave_Click" ToolTip="Guarda color y velocidad en scripts/toonhudanimations.txt"/>
+                                </WrapPanel>
+                            </StackPanel>
                         </Border>
 
                         <controls:WireframeCanvas x:Name="Wireframe" Grid.Row="1"/>
