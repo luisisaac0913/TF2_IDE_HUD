@@ -607,8 +607,10 @@ internal static class Program
 
         var composite = VguiLayoutSolver.SolveCompositeHud(root);
         var targetBg = composite.FirstOrDefault(b => b.SectionKey.Equals("TargetIDBG", StringComparison.OrdinalIgnoreCase));
-        Assert(targetBg != null && targetBg.Y >= 200 && targetBg.ParentOffsetY >= 200,
-            "Positioned TargetID below crosshair via CMainTargetID offset instead of (0,0)");
+        var targetName = composite.FirstOrDefault(b => b.SectionKey.Equals("TargetNameLabel", StringComparison.OrdinalIgnoreCase));
+        Assert(targetBg != null && targetBg.Y >= 200 && targetBg.ParentOffsetY >= 200 &&
+               targetName != null && targetName.Width <= 252,
+            "Positioned TargetID below crosshair via CMainTargetID offset and clamped label width");
 
         // 4. Scoreboard & MainMenu presets + VTF write + WAV deployer in temp HUD workspace
         var tempDir = Path.Combine(Path.GetTempPath(), "tf2fid_" + Guid.NewGuid().ToString("N")[..8]);
@@ -622,6 +624,11 @@ internal static class Program
             var (vtfPath, vmtPath, hudRef) = VtfEncoder.WriteTextureAndMaterial(dest, "console", "My Custom BG!", w, h, srcPixels);
             Assert(File.Exists(vtfPath) && File.Exists(vmtPath) && hudRef == "../console/my_custom_bg",
                 "Wrote custom .vtf + .vmt inside HUD materials/console/");
+
+            bool blockedTraversal = false;
+            try { VtfEncoder.WriteTextureAndMaterial(dest, "../../outside", "bad", w, h, srcPixels); }
+            catch (InvalidOperationException) { blockedTraversal = true; }
+            Assert(blockedTraversal, "Blocked path traversal in VtfEncoder materialsSubFolder");
             Assert(VtfEncoder.ApplyMainMenuBackground(dest, hudRef), "Linked custom VTF to mainmenuoverride.res Background");
 
             var (sbOk, _) = HudZonePresetsService.ApplyScoreboardPreset(dest, ScoreboardPresetKind.Comp6v6);

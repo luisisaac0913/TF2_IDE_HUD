@@ -76,6 +76,7 @@ public sealed class VguiLayoutSolver
         var combined = new List<SolvedControlBox>();
 
         // Resolve CMainTargetID container position from hudlayout.res so targetid.res renders in-game below crosshair
+        double targetContainerW = 252.0;
         double targetOffsetX = vw / 2.0 - 126.0;
         double targetOffsetY = 280.0;
         var layoutPath = Path.Combine(hudRoot, "scripts", "hudlayout.res");
@@ -85,9 +86,9 @@ public sealed class VguiLayoutSolver
             var targetContainer = layoutDoc.PrimarySection?.FindSection("CMainTargetID");
             if (targetContainer != null)
             {
-                double tw = ResolveAxisSize(targetContainer.GetValue("wide", minmode, platform), vw, 252);
+                targetContainerW = ResolveAxisSize(targetContainer.GetValue("wide", minmode, platform), vw, 252);
                 double th = ResolveAxisSize(targetContainer.GetValue("tall", minmode, platform), VirtualHeight, 28);
-                targetOffsetX = ResolveAxisPos(targetContainer.GetValue("xpos", minmode, platform), vw, tw, targetOffsetX);
+                targetOffsetX = ResolveAxisPos(targetContainer.GetValue("xpos", minmode, platform), vw, targetContainerW, targetOffsetX);
                 targetOffsetY = ResolveAxisPos(targetContainer.GetValue("ypos", minmode, platform), VirtualHeight, th, targetOffsetY);
             }
         }
@@ -127,7 +128,14 @@ public sealed class VguiLayoutSolver
                 if (isContainer || !box.Visible || box.Alpha == 0) continue;
 
                 var adj = isTargetFile
-                    ? box with { X = box.X + targetOffsetX, Y = box.Y + targetOffsetY, ParentOffsetX = targetOffsetX, ParentOffsetY = targetOffsetY }
+                    ? box with
+                    {
+                        X = box.X + targetOffsetX,
+                        Y = box.Y + targetOffsetY,
+                        Width = Math.Min(box.Width, Math.Max(20, targetContainerW - Math.Max(0, box.X))),
+                        ParentOffsetX = targetOffsetX,
+                        ParentOffsetY = targetOffsetY
+                    }
                     : box;
 
                 if (adj.X < -200 || adj.Y < -200 || adj.X > vw + 200 || adj.Y > VirtualHeight + 200) continue;

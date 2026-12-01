@@ -255,6 +255,13 @@ public static class GitHubUpdaterService
                 await resp.Content.CopyToAsync(fs, ct);
 
             ZipFile.ExtractToDirectory(tempZip, tempStage, overwriteFiles: true);
+            bool inLauncher = IsRunningInsideLauncher();
+            var pendingDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Tf2HudIde", "pending-update");
+            if (Directory.Exists(pendingDir))
+                Directory.Delete(pendingDir, recursive: true);
+
             foreach (var file in Directory.GetFiles(tempStage, "*.*", SearchOption.AllDirectories))
             {
                 var rel = Path.GetRelativePath(tempStage, file).Replace('\\', '/');
@@ -262,10 +269,33 @@ public static class GitHubUpdaterService
                     rel.Equals("ide-projects.json", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                var dest = Path.Combine(ideRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+                var dest = Path.GetFullPath(Path.Combine(ideRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
+                var rootFull = Path.GetFullPath(ideRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (!dest.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 var destDir = Path.GetDirectoryName(dest);
                 if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
-                File.Copy(file, dest, overwrite: true);
+
+                if (inLauncher && (rel.Contains("Tf2HudIde.Launcher", StringComparison.OrdinalIgnoreCase) ||
+                                   rel.EndsWith("Tf2HudIde.Core.dll", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var stageDest = Path.Combine(pendingDir, rel.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(stageDest)!);
+                    File.Copy(file, stageDest, overwrite: true);
+                    continue;
+                }
+
+                try
+                {
+                    File.Copy(file, dest, overwrite: true);
+                }
+                catch (IOException) when (inLauncher)
+                {
+                    var stageDest = Path.Combine(pendingDir, rel.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(stageDest)!);
+                    File.Copy(file, stageDest, overwrite: true);
+                }
             }
 
             File.WriteAllText(Path.Combine(ideRoot, "version.txt"), status.RemoteVersionLabel);
@@ -280,21 +310,42 @@ public static class GitHubUpdaterService
 
     /// <summary>
     /// Spawns a detached helper process that waits for <paramref name="launcherPid"/> to exit,
-    /// rebuilds <c>Tf2HudIde.Launcher.csproj</c> (unlocked), and relaunches the updated Launcher.
+    /// swaps any staged locked files (or rebuilds <c>Tf2HudIde.Launcher.csproj</c>), and relaunches.
     /// </summary>
-    public static void ScheduleLauncherRebuildAndRestart(string ideRoot, int launcherPid)
+    public static void ScheduleLauncherRebuildAndRestart(string ideRoot, int launcherPid, UpdateSourceMode mode = UpdateSourceMode.SourceGitBuild)
     {
         var launcherProj = Path.Combine(ideRoot, "src", "Tf2HudIde.Launcher", "Tf2HudIde.Launcher.csproj");
-        var launcherExe = Path.Combine(ideRoot, "src", "Tf2HudIde.Launcher", "bin", "Release", "net11.0-windows", "Tf2HudIde.Launcher.exe");
-        if (!File.Exists(launcherProj)) return;
+        var sourceLauncherExe = Path.Combine(ideRoot, "src", "Tf2HudIde.Launcher", "bin", "Release", "net11.0-windows", "Tf2HudIde.Launcher.exe");
+        var rootLauncherExe = Path.Combine(ideRoot, "Tf2HudIde.Launcher.exe");
+        var launcherExe = File.Exists(rootLauncherExe) ? rootLauncherExe : sourceLauncherExe;
 
+        var pendingDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Tf2HudIde", "pending-update");
+
+        var escapedRoot = ideRoot.Replace("'", "''");
         var escapedProj = launcherProj.Replace("'", "''");
         var escapedExe = launcherExe.Replace("'", "''");
+        var escapedPending = pendingDir.Replace("'", "''");
+
+        string actionStep = mode == UpdateSourceMode.ReleaseZip
+            ? $@"
+if (Test-Path '{escapedPending}') {{
+  Get-ChildItem '{escapedPending}' -Recurse -File | ForEach-Object {{
+    $rel = $_.FullName.Substring('{escapedPending}'.Length).TrimStart('\','/')
+    $dest = Join-Path '{escapedRoot}' $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
+    Copy-Item $_.FullName $dest -Force
+  }}
+  Remove-Item '{escapedPending}' -Recurse -Force -ErrorAction SilentlyContinue
+}}"
+            : $"dotnet build '{escapedProj}' -c Release --nologo --disable-build-servers | Out-Null";
+
         var script = $@"
 $p = Get-Process -Id {launcherPid} -ErrorAction SilentlyContinue
 if ($p) {{ $p.WaitForExit(8000) | Out-Null }}
 Start-Sleep -Milliseconds 300
-dotnet build '{escapedProj}' -c Release --nologo --disable-build-servers | Out-Null
+{actionStep}
 if (Test-Path '{escapedExe}') {{ Start-Process -FilePath '{escapedExe}' -ArgumentList '--handoff' }}
 ";
         var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));

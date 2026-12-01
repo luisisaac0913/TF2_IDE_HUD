@@ -305,14 +305,11 @@ public partial class LauncherWindow : Window
             if (!string.IsNullOrWhiteSpace(sha) && sha.Length >= 7)
                 LocalVersionText.Text = $"Git · {sha[..7]}";
 
-            if (_lastUpdateStatus.Mode == UpdateSourceMode.SourceGitBuild)
-            {
-                var app = Application.Current as App;
-                app?.ReleaseSingleInstanceLock();
-                GitHubUpdaterService.ScheduleLauncherRebuildAndRestart(_ideRoot, Environment.ProcessId);
-                Application.Current.Shutdown(0);
-                return;
-            }
+            var app = Application.Current as App;
+            app?.ReleaseSingleInstanceLock();
+            GitHubUpdaterService.ScheduleLauncherRebuildAndRestart(_ideRoot, Environment.ProcessId, _lastUpdateStatus.Mode);
+            Application.Current.Shutdown(0);
+            return;
         }
         else
         {

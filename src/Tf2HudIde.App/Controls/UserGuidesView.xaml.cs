@@ -284,11 +284,11 @@ public partial class UserGuidesView : UserControl
             "new-hud",
             "Inicio Rápido",
             "Cómo crear un nuevo HUD (y tu perfil de proyecto)",
-            "Usa el Centro de Inicio estilo Visual Studio 2026 para crear un HUD limpio desde la plantilla base.",
+            "Usa el Launcher independiente estilo Visual Studio 2026 para crear un HUD limpio desde la plantilla base.",
             "05-start-hub-proyectos.png",
             "Cada HUD nuevo actualiza automáticamente info.vdf con tu nombre y guarda una copia independiente sin tocar la plantilla base.",
             [
-                ("Abre el Centro de Inicio (Inicio / Hub)", "Al abrir TF2 HUD IDE aterrizas en la pantalla de inicio con tus HUDs recientes a la izquierda y acciones rápidas a la derecha."),
+                ("Abre el Launcher (Tf2HudIde.Launcher.exe)", "Al abrir el Launcher ves tus HUDs recientes a la izquierda y las acciones de creación/actualización desde GitHub a la derecha."),
                 ("Pulsa 'Crear un nuevo HUD'", "Se abrirá el asistente de configuración donde escribes el nombre de tu HUD (ej. MiTF2HUD) y confirmas la carpeta destino."),
                 ("Elige Configuración Básica o Avanzada", "Básica oculta el código VDF y te da controles visuales por zona; Avanzada abre el editor completo con código, linter y timeline."),
                 ("Opcional: Vincula con tf/custom", "Marca la casilla o hazlo luego en TF2 Deploy para que TF2 cargue tu HUD en tiempo real sin copiar archivos manualmente.")

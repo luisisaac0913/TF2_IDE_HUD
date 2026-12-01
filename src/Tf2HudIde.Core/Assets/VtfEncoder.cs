@@ -100,7 +100,11 @@ public static class VtfEncoder
         if (cleanSub.StartsWith("materials/", StringComparison.OrdinalIgnoreCase))
             cleanSub = cleanSub["materials/".Length..];
 
-        var targetDir = Path.Combine(projectRoot, "materials", cleanSub.Replace('/', Path.DirectorySeparatorChar));
+        var materialsBase = Path.GetFullPath(Path.Combine(projectRoot, "materials"));
+        var targetDir = Path.GetFullPath(Path.Combine(materialsBase, cleanSub.Replace('/', Path.DirectorySeparatorChar)));
+        if (!targetDir.StartsWith(materialsBase + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Subcarpeta fuera de materials/: '{materialsSubFolder}'.");
+
         Directory.CreateDirectory(targetDir);
 
         var vtfPath = Path.Combine(targetDir, $"{safeName}.vtf");

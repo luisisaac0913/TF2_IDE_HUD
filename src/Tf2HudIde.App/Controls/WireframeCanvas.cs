@@ -856,7 +856,17 @@ public sealed class WireframeCanvas : FrameworkElement
 
         double nx = box.X + dx;
         double ny = box.Y + dy;
-        UpdateTempGeometry(box.SectionKey, nx, ny, box.Width, box.Height);
+        UpdateTempGeometry(box.SectionKey, nx, ny, box.Width, box.Height, box.SourceFilePath);
+        if (_groupShadows)
+        {
+            foreach (var other in _boxes.ToList())
+            {
+                if (string.Equals(other.SectionKey, box.SectionKey, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(other.SourceFilePath ?? string.Empty, box.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsSiblingLinkedInGroup(box.SectionKey, other.SectionKey))
+                    UpdateTempPositionOnly(other.SectionKey, other.X + dx, other.Y + dy, other.SourceFilePath);
+            }
+        }
         BoxGeometryCommitted?.Invoke(this, (box, nx, ny, box.Width, box.Height));
         e.Handled = true;
     }
