@@ -6,6 +6,8 @@ namespace Tf2HudIde.App;
 
 public partial class App : Application
 {
+    private SingleAppInstanceGuard? _instanceGuard;
+
     public bool IsDarkTheme { get; private set; } = true;
 
     public void SetTheme(bool dark)
@@ -17,6 +19,18 @@ public partial class App : Application
         {
             Source = new Uri(dark ? "Themes/ThemeTokens.Dark.xaml" : "Themes/ThemeTokens.Light.xaml", UriKind.Relative)
         };
+    }
+
+    public void ReleaseSingleInstanceLock()
+    {
+        _instanceGuard?.Dispose();
+        _instanceGuard = null;
+    }
+
+    public bool TryReacquireSingleInstanceLock()
+    {
+        _instanceGuard ??= SingleAppInstanceGuard.TryAcquire(TimeSpan.Zero);
+        return _instanceGuard != null;
     }
 
     protected override async void OnStartup(StartupEventArgs e)
@@ -42,8 +56,25 @@ public partial class App : Application
             return;
         }
 
+        var wait = SingleAppInstanceGuard.HasHandoffFlag(e.Args)
+            ? TimeSpan.FromSeconds(5)
+            : TimeSpan.Zero;
+        _instanceGuard = SingleAppInstanceGuard.TryAcquire(wait);
+        if (_instanceGuard == null)
+        {
+            SingleAppInstanceGuard.FocusRunningInstance();
+            Shutdown(0);
+            return;
+        }
+
         var main = new MainWindow(opts);
         MainWindow = main;
         main.Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        ReleaseSingleInstanceLock();
+        base.OnExit(e);
     }
 }

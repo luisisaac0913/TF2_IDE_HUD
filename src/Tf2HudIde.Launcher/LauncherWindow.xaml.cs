@@ -20,6 +20,7 @@ public partial class LauncherWindow : Window
     private List<HudProjectRecord> _recent = [];
     private GitHubUpdateStatus? _lastUpdateStatus;
     private bool _destManuallyEdited;
+    private bool _isHandingOff;
 
     public LauncherWindow()
     {
@@ -203,6 +204,8 @@ public partial class LauncherWindow : Window
 
     private void LaunchEditor(EditorLaunchOptions options)
     {
+        if (_isHandingOff) return;
+
         var editorExe = ResolveEditorExePath();
         if (editorExe == null)
         {
@@ -211,12 +214,29 @@ public partial class LauncherWindow : Window
             return;
         }
 
-        Process.Start(new ProcessStartInfo
+        _isHandingOff = true;
+        var app = Application.Current as App;
+        app?.ReleaseSingleInstanceLock();
+
+        try
         {
-            FileName = editorExe,
-            Arguments = options.BuildCliArguments(),
-            UseShellExecute = true
-        });
+            var args = string.Join(' ', new[] { options.BuildCliArguments(), "--handoff" }
+                .Where(a => !string.IsNullOrWhiteSpace(a)));
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = editorExe,
+                Arguments = args,
+                UseShellExecute = true
+            });
+            Application.Current.Shutdown(0);
+        }
+        catch (Exception ex)
+        {
+            _isHandingOff = false;
+            app?.TryReacquireSingleInstanceLock();
+            MessageBox.Show($"No se pudo abrir el Editor IDE: {ex.Message}",
+                "Error al abrir Editor", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private string? ResolveEditorExePath()

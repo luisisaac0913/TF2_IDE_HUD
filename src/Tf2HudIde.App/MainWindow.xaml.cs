@@ -105,6 +105,7 @@ public partial class MainWindow : Window
     private bool _minmode;
     private bool _isCompositeHudView;
     private bool _isAiChatOpen;
+    private bool _isHandingOff;
 
     public MainWindow() : this(new EditorLaunchOptions(null, null, true, false, null, null))
     {
@@ -1507,14 +1508,38 @@ public partial class MainWindow : Window
 
     private void GoHome_Click(object sender, RoutedEventArgs e)
     {
+        if (_isHandingOff) return;
+
         var launcher = ResolveLauncherExePath();
-        if (launcher != null)
+        if (launcher == null)
         {
-            Process.Start(new ProcessStartInfo { FileName = launcher, UseShellExecute = true });
-            ShowToast("Abriendo Launcher de Proyectos y Actualizaciones...", ToastKind.Info);
+            ShowStartHub();
             return;
         }
-        ShowStartHub();
+
+        if (_isDirty && !string.IsNullOrEmpty(_activeFilePath))
+            PersistActiveFile($"Auto-guardado: {Path.GetFileName(_activeFilePath)}", notifyTf2: false);
+
+        _isHandingOff = true;
+        var app = Application.Current as App;
+        app?.ReleaseSingleInstanceLock();
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = launcher,
+                Arguments = "--handoff",
+                UseShellExecute = true
+            });
+            Application.Current.Shutdown(0);
+        }
+        catch (Exception ex)
+        {
+            _isHandingOff = false;
+            app?.TryReacquireSingleInstanceLock();
+            ShowToast($"No se pudo abrir el Launcher: {ex.Message}", ToastKind.Warning);
+        }
     }
 
     private void CloseProject_Click(object sender, RoutedEventArgs e)

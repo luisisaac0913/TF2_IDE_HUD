@@ -62,7 +62,7 @@ El proyecto `tests/Tf2HudIde.Tests` valida el comportamiento real del motor cont
 dotnet "c:\Users\luisi\Downloads\tf2-hud-ide\tests\Tf2HudIde.Tests\bin\Release\net11.0\Tf2HudIde.Tests.dll"
 ```
 
-### Suites incluidas (`91 aserciones` en `11` suites)
+### Suites incluidas (`97 aserciones` en `11` suites)
 1. **`VdfRoundTripTests`**: parsea y re-serializa los **312 archivos** (`.res` y `.vdf`) + **37 eventos** de `toonhudanimations.txt`, exigiendo igualdad exacta byte a byte.
 2. **`VdfSurgicalEditTests`**: verifica edición en sitio de `Crosshair1.wide` y `G_Slash` preservando comentarios (`// Crosshair1 size`) y condicionales `[$WINDOWS]` / `[!$WINDOWS]`.
 3. **`SchemeAndGuideTests`**: valida indexación de `G_*`, fuentes, bordes, `11` archivos `.ttf`, crosshairs y ciclo completo de modificación/diff/restauración contra `templates/toonhud-base/`.
@@ -73,4 +73,4 @@ dotnet "c:\Users\luisi\Downloads\tf2-hud-ide\tests\Tf2HudIde.Tests\bin\Release\n
 8. **`ExporterAndPresetsTests`**: valida exportación `.zip`, diff línea a línea y 3 presets de layout.
 9. **`HudGroupingAndCompositeTests`**: valida movimiento en bloque de sombras/fondos, escalado caja+fuente y `SolveCompositeHud` (incluyendo Daño y Killfeed).
 10. **`StudioV3AndAiActionsTests`**: valida Paletas 1-clic, Import/Export `.json`, `HudFontService` + `CustomFontFiles`, restauración unitaria (`RestoreSingleControlFromBase`), detección de solapes, almacenamiento seguro BYOK y ejecución CST segura con bloqueo de *path traversal*.
-11. **`LauncherAndUpdaterTests`**: valida parsing y serialización de CLI (`EditorLaunchOptions`), parsing de respuestas de commits y releases de GitHub (`GitHubUpdaterService`) e inicialización local opcional de repositorios Git en nuevos HUD (`InitializeLocalGitRepo`).
+11. **`LauncherAndUpdaterTests`**: valida parsing y serialización de CLI (`EditorLaunchOptions`), parsing de commits/releases de GitHub (`GitHubUpdaterService`), inicialización local de Git (`InitializeLocalGitRepo`) y exclusión mutua / *handoff* entre Launcher e IDE (`SingleAppInstanceGuard`).

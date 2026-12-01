@@ -521,6 +521,35 @@ internal static class Program
                 Directory.Delete(tempDir, recursive: true);
             }
         }
+
+        // 4. Cross-app Single-Instance & Handoff guard
+        Assert(SingleAppInstanceGuard.HasHandoffFlag(["--empty", "--handoff"]), "Detected --handoff flag");
+        Assert(!SingleAppInstanceGuard.HasHandoffFlag(["--empty"]), "Ignored missing --handoff flag");
+        Assert(EditorLaunchOptions.Parse(["--empty", "--handoff"]).OpenEmpty, "--handoff keeps EditorLaunchOptions clean");
+
+        var testMutex = @"Local\Tf2HudStudio_TestLock_" + Guid.NewGuid().ToString("N");
+        using var acquiredReady = new ManualResetEventSlim(false);
+        using var releaseSignal = new ManualResetEventSlim(false);
+        bool firstAcquired = false;
+        var holderTask = Task.Factory.StartNew(() =>
+        {
+            using var first = SingleAppInstanceGuard.TryAcquire(TimeSpan.Zero, testMutex);
+            firstAcquired = first != null;
+            acquiredReady.Set();
+            releaseSignal.Wait(TimeSpan.FromSeconds(5));
+        }, TaskCreationOptions.LongRunning);
+
+        acquiredReady.Wait(TimeSpan.FromSeconds(5));
+        Assert(firstAcquired, "First instance acquired shared mutex");
+        using (var duplicate = SingleAppInstanceGuard.TryAcquire(TimeSpan.Zero, testMutex))
+        {
+            Assert(duplicate == null, "Blocked second simultaneous instance (IDE or Launcher)");
+        }
+
+        _ = Task.Delay(120).ContinueWith(_ => releaseSignal.Set());
+        using var handoff = SingleAppInstanceGuard.TryAcquire(TimeSpan.FromSeconds(3), testMutex);
+        Assert(handoff != null, "Handoff acquired shared mutex cleanly after previous instance released it");
+        holderTask.Wait(TimeSpan.FromSeconds(5));
     }
 
     private sealed class FakeGeminiFallbackHandler : HttpMessageHandler
