@@ -969,10 +969,19 @@ public partial class MainWindow : Window
         sec.SetOrAddProperty("visible", InspVisible.IsChecked == true ? "1" : "0");
         sec.SetOrAddProperty("enabled", InspEnabled.IsChecked == true ? "1" : "0");
 
-        if (!string.IsNullOrWhiteSpace(InspFgColor.Text)) sec.SetOrAddProperty("fgcolor", InspFgColor.Text.Trim());
+        if (!string.IsNullOrWhiteSpace(InspFgColor.Text))
+        {
+            var fgKey = sec.FindProperties("fgcolor_override").Any() ? "fgcolor_override"
+                : sec.FindProperties("defaultFgColor_override").Any() ? "defaultFgColor_override"
+                : "fgcolor";
+            sec.SetOrAddProperty(fgKey, InspFgColor.Text.Trim());
+        }
         if (!string.IsNullOrWhiteSpace(InspBgColor.Text))
         {
-            var bgKey = sec.FindProperties("fillcolor").Any() ? "fillcolor" : "bgcolor";
+            var bgKey = sec.FindProperties("fillcolor").Any() ? "fillcolor"
+                : sec.FindProperties("bgcolor_override").Any() ? "bgcolor_override"
+                : sec.FindProperties("defaultBgColor_override").Any() ? "defaultBgColor_override"
+                : "bgcolor";
             sec.SetOrAddProperty(bgKey, InspBgColor.Text.Trim());
         }
         if (!string.IsNullOrWhiteSpace(InspFont.Text)) sec.SetOrAddProperty("font", InspFont.Text.Trim());
@@ -1371,13 +1380,7 @@ public partial class MainWindow : Window
                 Filter = "Fuentes TrueType (*.ttf)|*.ttf"
             };
             if (dlg.ShowDialog() != true) return;
-            var family = FontPreviewLoader.ExtractTtfFamilyName(dlg.FileName)
-                         ?? Path.GetFileNameWithoutExtension(dlg.FileName);
-            var (_, slots) = HudFontService.ImportAndApplyCustomTtf(_activeProjectRoot, dlg.FileName, family);
-            Wireframe.LoadProjectAssets(_activeProjectRoot);
-            RefreshAfterTokenEdit("resource/clientscheme_fonts.res");
-            BuildQuickTokensPanel();
-            ShowToast($"Fuente '{family}' importada ({slots} estilos)", ToastKind.Success);
+            ImportCustomTtfFile(dlg.FileName);
         };
 
         stack.Children.Add(combo);
@@ -1435,8 +1438,7 @@ public partial class MainWindow : Window
                 Filter = "Tema TF2 HUD (*.json)|*.json"
             };
             if (dlg.ShowDialog() != true) return;
-            var msg = HudThemePresets.ExportThemeJson(_activeProjectRoot, dlg.FileName, ProjectNameLabel.Text);
-            ShowToast(msg, ToastKind.Success);
+            ExportThemeJsonToPath(dlg.FileName);
         };
 
         var importBtn = new Button { Style = btnSec, Content = "Importar .json", Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(3, 0, 0, 0), FontSize = 10.5 };
@@ -1448,18 +1450,7 @@ public partial class MainWindow : Window
                 Filter = "Tema TF2 HUD (*.json)|*.json"
             };
             if (dlg.ShowDialog() != true) return;
-            try
-            {
-                var msg = HudThemePresets.ImportThemeJson(_activeProjectRoot, dlg.FileName);
-                Wireframe.LoadProjectAssets(_activeProjectRoot);
-                RefreshAfterTokenEdit("resource/clientscheme_colors.res");
-                BuildQuickTokensPanel();
-                ShowToast(msg, ToastKind.Success);
-            }
-            catch (Exception ex)
-            {
-                ShowToast($"Error importando tema: {ex.Message}", ToastKind.Warning);
-            }
+            ImportThemeJsonFromPath(dlg.FileName);
         };
 
         Grid.SetColumn(exportBtn, 0);
@@ -1585,10 +1576,48 @@ public partial class MainWindow : Window
             Filter = "Imágenes (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp"
         };
         if (dlg.ShowDialog() != true) return;
+        ConvertImageFileToVtf(dlg.FileName, applyToMainMenu);
+    }
 
+    private void ImportCustomTtfFile(string ttfPath)
+    {
+        var family = FontPreviewLoader.ExtractTtfFamilyName(ttfPath)
+                     ?? Path.GetFileNameWithoutExtension(ttfPath);
+        var (_, slots) = HudFontService.ImportAndApplyCustomTtf(_activeProjectRoot, ttfPath, family);
+        Wireframe.LoadProjectAssets(_activeProjectRoot);
+        RefreshAfterTokenEdit("resource/clientscheme_fonts.res");
+        BuildQuickTokensPanel();
+        ShowToast($"Fuente '{family}' importada ({slots} estilos)", ToastKind.Success);
+    }
+
+    private void ExportThemeJsonToPath(string jsonPath)
+    {
+        var msg = HudThemePresets.ExportThemeJson(_activeProjectRoot, jsonPath, ProjectNameLabel.Text);
+        ShowToast(msg, ToastKind.Success);
+    }
+
+    private void ImportThemeJsonFromPath(string jsonPath)
+    {
         try
         {
-            var decoder = BitmapDecoder.Create(new Uri(dlg.FileName, UriKind.Absolute),
+            var msg = HudThemePresets.ImportThemeJson(_activeProjectRoot, jsonPath);
+            Wireframe.LoadProjectAssets(_activeProjectRoot);
+            RefreshAfterTokenEdit("resource/clientscheme_colors.res");
+            BuildQuickTokensPanel();
+            ShowToast(msg, ToastKind.Success);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Error importando tema: {ex.Message}", ToastKind.Warning);
+        }
+    }
+
+    private void ConvertImageFileToVtf(string imagePath, bool applyToMainMenu)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        try
+        {
+            var decoder = BitmapDecoder.Create(new Uri(imagePath, UriKind.Absolute),
                 BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
             var frame = decoder.Frames.FirstOrDefault();
             if (frame == null)
@@ -1608,7 +1637,7 @@ public partial class MainWindow : Window
             bgra.CopyPixels(pixels, targetW * 4, 0);
 
             var subDir = applyToMainMenu ? "console" : "vgui/replay/thumbnails";
-            var nameStem = Path.GetFileNameWithoutExtension(dlg.FileName);
+            var nameStem = Path.GetFileNameWithoutExtension(imagePath);
             var (vtfPath, _, hudRef) = VtfEncoder.WriteTextureAndMaterial(
                 _activeProjectRoot, subDir, nameStem, targetW, targetH, pixels, translucent: !applyToMainMenu);
 
@@ -2721,8 +2750,13 @@ public partial class MainWindow : Window
             Filter = "Audio WAV (*.wav)|*.wav"
         };
         if (dlg.ShowDialog() != true) return;
+        InstallSoundFileToSlot(dlg.FileName, slot);
+    }
 
-        var (ok, msg, val) = Tf2SoundDeployer.InstallSound(_activeProjectRoot, dlg.FileName, slot);
+    private void InstallSoundFileToSlot(string wavFilePath, Tf2SoundSlot slot)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var (ok, msg, val) = Tf2SoundDeployer.InstallSound(_activeProjectRoot, wavFilePath, slot);
         RefreshSoundDeployStatus();
         if (ok) RefreshSchemeAndFiles();
         ShowToast(msg, ok && val.IsTf2Safe ? ToastKind.Success : ToastKind.Warning);
@@ -2859,11 +2893,20 @@ public partial class MainWindow : Window
             Filter = "Archivo ZIP (*.zip)|*.zip"
         };
         if (dialog.ShowDialog() == true)
-        {
-            var (_, _, msg) = HudExporter.ExportToZip(_activeProjectRoot, dialog.FileName);
-            AppendNetConLog(msg);
+            ExportProjectZipToPath(dialog.FileName, showModal: true);
+    }
+
+    private (bool Success, string Message) ExportProjectZipToPath(string zipPath, bool showModal)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot) || !Directory.Exists(_activeProjectRoot))
+            return (false, "Sin proyecto activo.");
+        var (ok, _, msg) = HudExporter.ExportToZip(_activeProjectRoot, zipPath);
+        AppendNetConLog(msg);
+        if (showModal)
             MessageBox.Show(msg, "Exportar HUD (.ZIP)", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
+        else
+            ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
+        return (ok, msg);
     }
 
     private void ViewDiff_Click(object sender, RoutedEventArgs e)

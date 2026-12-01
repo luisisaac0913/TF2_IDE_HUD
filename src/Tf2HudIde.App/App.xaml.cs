@@ -56,6 +56,36 @@ public partial class App : Application
             return;
         }
 
+        if (opts.SimulateHudReportPath != null)
+        {
+            DispatcherUnhandledException += (_, exArgs) =>
+            {
+                try { File.WriteAllText(opts.SimulateHudReportPath + ".crash.txt", exArgs.Exception.ToString()); } catch { }
+            };
+            try
+            {
+                var win = new MainWindow(new EditorLaunchOptions(null, null, true, false, null, null, opts.SimulateHudReportPath))
+                {
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    Left = -32000,
+                    Top = -32000,
+                    Width = 1480,
+                    Height = 900
+                };
+                MainWindow = win;
+                win.Show();
+                int simExit = await win.RunFullHudSimulationAsync(opts.SimulateHudReportPath);
+                Shutdown(simExit);
+            }
+            catch (Exception ex)
+            {
+                try { File.WriteAllText(opts.SimulateHudReportPath + ".crash.txt", ex.ToString()); } catch { }
+                Shutdown(1);
+            }
+            return;
+        }
+
         var wait = SingleAppInstanceGuard.HasHandoffFlag(e.Args)
             ? TimeSpan.FromSeconds(5)
             : TimeSpan.Zero;

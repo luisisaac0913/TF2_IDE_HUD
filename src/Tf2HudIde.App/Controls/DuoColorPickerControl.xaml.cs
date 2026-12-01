@@ -148,6 +148,13 @@ public partial class DuoColorPickerControl : UserControl
         }
     }
 
+    public void ApplyColor_ForPopupOpenAndHex(string hex)
+    {
+        PickerPopup.IsOpen = true;
+        HexBox.Text = hex;
+        ApplyColor_Click(this, new RoutedEventArgs());
+    }
+
     private void ApplyColor_Click(object sender, RoutedEventArgs e)
     {
         PickerPopup.IsOpen = false;

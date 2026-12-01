@@ -168,6 +168,8 @@ public sealed class WireframeCanvas : FrameworkElement
         set { _selectedKey = value; InvalidateVisual(); }
     }
 
+    public IReadOnlyList<SolvedControlBox> SceneBoxes => _boxes;
+
     public void LoadProjectAssets(string projectRoot)
     {
         _projectRoot = projectRoot;

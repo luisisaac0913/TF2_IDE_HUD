@@ -6,7 +6,8 @@ public sealed record EditorLaunchOptions(
     bool OpenEmpty,
     bool OpenGuides,
     string? AutoLinkHudName,
-    string? RenderGuideOutDir
+    string? RenderGuideOutDir,
+    string? SimulateHudReportPath = null
 )
 {
     public static EditorLaunchOptions Parse(string[] args)
@@ -17,6 +18,7 @@ public sealed record EditorLaunchOptions(
         bool openGuides = false;
         string? autoLinkName = null;
         string? renderDir = null;
+        string? simulateHudReportPath = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -46,16 +48,20 @@ public sealed record EditorLaunchOptions(
             {
                 renderDir = i + 1 < args.Length ? args[++i] : Path.Combine(AppContext.BaseDirectory, "guide-screenshots");
             }
+            else if (arg.Equals("--simulate-hud", StringComparison.OrdinalIgnoreCase))
+            {
+                simulateHudReportPath = i + 1 < args.Length ? args[++i] : Path.Combine(Path.GetTempPath(), "tf2-hud-e2e-report.md");
+            }
             else if (!arg.StartsWith("--", StringComparison.Ordinal) && Directory.Exists(arg) && projectPath == null)
             {
                 projectPath = arg;
             }
         }
 
-        if (string.IsNullOrWhiteSpace(projectPath) && !openGuides && renderDir == null)
+        if (string.IsNullOrWhiteSpace(projectPath) && !openGuides && renderDir == null && simulateHudReportPath == null)
             openEmpty = true;
 
-        return new EditorLaunchOptions(projectPath, mode, openEmpty, openGuides, autoLinkName, renderDir);
+        return new EditorLaunchOptions(projectPath, mode, openEmpty, openGuides, autoLinkName, renderDir, simulateHudReportPath);
     }
 
     public string BuildCliArguments()
