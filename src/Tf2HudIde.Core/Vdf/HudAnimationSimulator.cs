@@ -22,6 +22,7 @@ public static class HudAnimationSimulator
     [
         ("HudHealthDyingPulse", "Vida Crítica (Pulso)"),
         ("HudHealthBonusPulse", "Overheal (Pulso)"),
+        ("HudMedicChargedBlink", "Über 100% (Brillo)"),
         ("HudLowAmmoPulse", "Baja Munición"),
         ("Hitmarker", "Hitmarker")
     ];
@@ -111,11 +112,16 @@ public static class HudAnimationSimulator
             }
         }
 
-        // Alias G_PlayerStatusHealthValue -> PlayerStatusHealthValue so HUD preview lights up cleanly
+        // Alias G_PlayerStatusHealthValue -> PlayerStatusHealthValue & ChargeMeter -> ChargeLabel
         if (fg.TryGetValue("G_PlayerStatusHealthValue", out var hpCol))
             fg["PlayerStatusHealthValue"] = hpCol;
         if (bg.TryGetValue("G_PlayerStatusHealthValue", out var hpBg))
             bg["PlayerStatusHealthValue"] = hpBg;
+        if (fg.TryGetValue("ChargeMeter", out var chargeCol))
+        {
+            fg["ChargeLabel"] = chargeCol;
+            fg["ChargeLabelShadow"] = chargeCol;
+        }
 
         return new HudAnimFrameState(fg, bg, alpha);
     }

@@ -853,8 +853,8 @@ public partial class MainWindow : Window
             var oldWProp = sec.GetProperty(wKey);
             var oldHProp = sec.GetProperty(hKey);
 
-            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldXProp?.Value, e.NewX, vw, e.NewW), oldXProp?.Condition);
-            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldYProp?.Value, e.NewY, vh, e.NewH), oldYProp?.Condition);
+            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldXProp?.Value, e.NewX - e.Box.ParentOffsetX, vw, e.NewW), oldXProp?.Condition);
+            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldYProp?.Value, e.NewY - e.Box.ParentOffsetY, vh, e.NewH), oldYProp?.Condition);
             sec.SetOrAddProperty(wKey, ((int)Math.Round(e.NewW)).ToString(CultureInfo.InvariantCulture), oldWProp?.Condition);
             sec.SetOrAddProperty(hKey, ((int)Math.Round(e.NewH)).ToString(CultureInfo.InvariantCulture), oldHProp?.Condition);
         }
@@ -2707,6 +2707,10 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _animSimTimer.Stop();
+        _toastTimer.Stop();
+        _wavPlayer.Stop();
+        _wavPlayer.Close();
         _netCon.Dispose();
         base.OnClosed(e);
     }

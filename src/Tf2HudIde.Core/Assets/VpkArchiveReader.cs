@@ -136,6 +136,8 @@ public static class VpkArchiveReader
                     byte[]? preload = preloadBytes > 0 ? br.ReadBytes(preloadBytes) : null;
                     if (!string.Equals(fullKey, target, StringComparison.Ordinal))
                         continue;
+                    if (entryLength > 64 * 1024 * 1024)
+                        return null;
 
                     var result = new byte[preloadBytes + entryLength];
                     if (preload != null && preload.Length > 0)

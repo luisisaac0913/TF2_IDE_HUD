@@ -601,6 +601,15 @@ internal static class Program
                dyingFrame.AlphaOverrides.ContainsKey("PlayerStatusHealthBonusImage"),
             "Evaluated live FgColor and Alpha keyframes for HudHealthDyingPulse");
 
+        var uberFrame = HudAnimationSimulator.Evaluate(animDoc, scheme, "HudMedicChargedBlink", 0.45);
+        Assert(uberFrame.FgColorOverrides.ContainsKey("ChargeLabel"),
+            "Evaluated Über 100% animation (HudMedicChargedBlink -> ChargeLabel)");
+
+        var composite = VguiLayoutSolver.SolveCompositeHud(root);
+        var targetBg = composite.FirstOrDefault(b => b.SectionKey.Equals("TargetIDBG", StringComparison.OrdinalIgnoreCase));
+        Assert(targetBg != null && targetBg.Y >= 200 && targetBg.ParentOffsetY >= 200,
+            "Positioned TargetID below crosshair via CMainTargetID offset instead of (0,0)");
+
         // 4. Scoreboard & MainMenu presets + VTF write + WAV deployer in temp HUD workspace
         var tempDir = Path.Combine(Path.GetTempPath(), "tf2fid_" + Guid.NewGuid().ToString("N")[..8]);
         try

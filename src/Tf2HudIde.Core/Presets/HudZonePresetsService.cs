@@ -78,23 +78,58 @@ public static class HudZonePresetsService
         }
 
         File.WriteAllText(sbPath, doc.ToText());
+        SetScoreboardOpacity(projectRoot, kind == ScoreboardPresetKind.MinimalTransparent ? 75 : kind == ScoreboardPresetKind.Comp6v6 ? 180 : 140);
         return (true, $"Preset Scoreboard '{kind}' aplicado sin pérdida de comentarios.");
     }
 
     public static bool SetScoreboardOpacity(string projectRoot, int alpha0To255)
     {
         int clamped = Math.Clamp(alpha0To255, 0, 255);
-        bool okBlue = UpdateSchemeColorAlpha(projectRoot, "G_ScoreboardBlue", clamped);
-        bool okRed = UpdateSchemeColorAlpha(projectRoot, "G_ScoreboardRed", clamped);
-        return okBlue || okRed;
+        bool okScheme = UpdateSchemeColorAlpha(projectRoot, "G_ScoreboardBlue", clamped)
+                        | UpdateSchemeColorAlpha(projectRoot, "G_ScoreboardRed", clamped);
+
+        var sbPath = Path.Combine(projectRoot, "resource", "ui", "scoreboard.res");
+        if (!File.Exists(sbPath)) return okScheme;
+
+        var doc = VdfParser.ParseFile(sbPath);
+        var root = doc.PrimarySection;
+        if (root == null) return okScheme;
+
+        var scheme = SchemeIndexer.Build(projectRoot);
+        if (scheme.Colors.TryGetValue("G_PanelBg", out var panelCol))
+        {
+            var playersBg = root.FindSection("PlayersBg");
+            playersBg?.SetOrAddProperty("bgcolor_override", string.Create(CultureInfo.InvariantCulture, $"{panelCol.R} {panelCol.G} {panelCol.B} {clamped}"));
+        }
+        if (scheme.Colors.TryGetValue("G_TeamBlue", out var blueCol))
+        {
+            var blueBg = root.FindSection("G_BlueScoreBG");
+            blueBg?.SetOrAddProperty("bgcolor_override", string.Create(CultureInfo.InvariantCulture, $"{blueCol.R} {blueCol.G} {blueCol.B} {Math.Min(255, clamped + 40)}"));
+        }
+        if (scheme.Colors.TryGetValue("G_TeamRed", out var redCol))
+        {
+            var redBg = root.FindSection("G_RedScoreBG");
+            redBg?.SetOrAddProperty("bgcolor_override", string.Create(CultureInfo.InvariantCulture, $"{redCol.R} {redCol.G} {redCol.B} {Math.Min(255, clamped + 40)}"));
+        }
+
+        File.WriteAllText(sbPath, doc.ToText());
+        return true;
     }
 
     public static int ReadScoreboardOpacity(string projectRoot)
     {
+        var sbPath = Path.Combine(projectRoot, "resource", "ui", "scoreboard.res");
+        if (File.Exists(sbPath))
+        {
+            var doc = VdfParser.ParseFile(sbPath);
+            var rawBg = doc.PrimarySection?.FindSection("PlayersBg")?.GetValue("bgcolor_override");
+            if (!string.IsNullOrWhiteSpace(rawBg) && SchemeIndexer.TryParseRgba(rawBg, out _, out _, out _, out byte a))
+                return a;
+        }
         var scheme = SchemeIndexer.Build(projectRoot);
         if (scheme.Colors.TryGetValue("G_ScoreboardBlue", out var col))
             return col.A;
-        return 100;
+        return 140;
     }
 
     public static (bool Success, string Message) ApplyMainMenuPreset(string projectRoot, MainMenuPresetKind kind)

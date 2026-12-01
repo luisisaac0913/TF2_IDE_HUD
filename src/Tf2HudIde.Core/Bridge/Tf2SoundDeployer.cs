@@ -89,7 +89,9 @@ public static class Tf2SoundDeployer
                 dataSize = Math.Min(chunkSize, Math.Max(0, bytes.Length - payloadPos));
             }
 
-            pos = payloadPos + chunkSize + (chunkSize & 1);
+            long nextPos = (long)payloadPos + chunkSize + (chunkSize & 1);
+            if (nextPos > int.MaxValue || nextPos <= pos) break;
+            pos = (int)nextPos;
         }
 
         if (!foundFmt)

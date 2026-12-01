@@ -395,7 +395,12 @@ public partial class LauncherWindow : Window
         LaunchEditor(new EditorLaunchOptions(project.Path, project.Mode, false, false, autoLinkName, null));
     }
 
-    private void RecentFilterBox_TextChanged(object sender, TextChangedEventArgs e) => RenderRecentProjects();
+    private void RecentFilterBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (RecentFilterPlaceholder != null)
+            RecentFilterPlaceholder.Visibility = string.IsNullOrEmpty(RecentFilterBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        RenderRecentProjects();
+    }
     private void OpenWizard_Click(object sender, RoutedEventArgs e) => ShowWizard();
     private void BackToHub_Click(object sender, RoutedEventArgs e) => ShowHub();
 

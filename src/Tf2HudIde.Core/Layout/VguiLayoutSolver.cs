@@ -33,7 +33,9 @@ public sealed record SolvedControlBox(
     string? TeamBgBlue = null,
     int TextInsetX = 0,
     int TextInsetY = 0,
-    bool PaintBackground = true
+    bool PaintBackground = true,
+    double ParentOffsetX = 0,
+    double ParentOffsetY = 0
 );
 
 public sealed class VguiLayoutSolver
@@ -73,6 +75,23 @@ public sealed class VguiLayoutSolver
         double vw = GetVirtualWidth(aspectRatio);
         var combined = new List<SolvedControlBox>();
 
+        // Resolve CMainTargetID container position from hudlayout.res so targetid.res renders in-game below crosshair
+        double targetOffsetX = vw / 2.0 - 126.0;
+        double targetOffsetY = 280.0;
+        var layoutPath = Path.Combine(hudRoot, "scripts", "hudlayout.res");
+        if (File.Exists(layoutPath))
+        {
+            var layoutDoc = VdfParser.ParseFile(layoutPath);
+            var targetContainer = layoutDoc.PrimarySection?.FindSection("CMainTargetID");
+            if (targetContainer != null)
+            {
+                double tw = ResolveAxisSize(targetContainer.GetValue("wide", minmode, platform), vw, 252);
+                double th = ResolveAxisSize(targetContainer.GetValue("tall", minmode, platform), VirtualHeight, 28);
+                targetOffsetX = ResolveAxisPos(targetContainer.GetValue("xpos", minmode, platform), vw, tw, targetOffsetX);
+                targetOffsetY = ResolveAxisPos(targetContainer.GetValue("ypos", minmode, platform), VirtualHeight, th, targetOffsetY);
+            }
+        }
+
         foreach (var rel in files)
         {
             var full = Path.Combine(hudRoot, rel.Replace('/', Path.DirectorySeparatorChar));
@@ -81,6 +100,7 @@ public sealed class VguiLayoutSolver
             var solved = SolveDocument(hudRoot, doc, aspectRatio, minmode, platform);
             bool isDamageFile = rel.EndsWith("huddamageaccount.res", StringComparison.OrdinalIgnoreCase);
             bool isLayoutFile = rel.EndsWith("hudlayout.res", StringComparison.OrdinalIgnoreCase);
+            bool isTargetFile = rel.EndsWith("targetid.res", StringComparison.OrdinalIgnoreCase);
 
             foreach (var box in solved)
             {
@@ -105,12 +125,17 @@ public sealed class VguiLayoutSolver
 
                 bool isContainer = box.Width >= vw * 0.9 && box.Height >= 440;
                 if (isContainer || !box.Visible || box.Alpha == 0) continue;
-                if (box.X < -200 || box.Y < -200 || box.X > vw + 200 || box.Y > VirtualHeight + 200) continue;
+
+                var adj = isTargetFile
+                    ? box with { X = box.X + targetOffsetX, Y = box.Y + targetOffsetY, ParentOffsetX = targetOffsetX, ParentOffsetY = targetOffsetY }
+                    : box;
+
+                if (adj.X < -200 || adj.Y < -200 || adj.X > vw + 200 || adj.Y > VirtualHeight + 200) continue;
                 // Avoid stacking weapon-specific AmmoNoClip, Vaccinator charges, or center Crosshair overlays in full HUD view
-                if (box.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
-                    box.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
-                    box.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase)) continue;
-                combined.Add(box);
+                if (adj.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
+                    adj.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
+                    adj.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase)) continue;
+                combined.Add(adj);
             }
         }
 
