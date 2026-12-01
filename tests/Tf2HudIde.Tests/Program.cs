@@ -815,6 +815,37 @@ internal static class Program
             using var za = System.IO.Compression.ZipFile.OpenRead(zipOut);
             Assert(zOk && !za.Entries.Any(e => e.FullName.Contains("/.git/", StringComparison.OrdinalIgnoreCase)),
                 "ExportToZip omits internal .git/ folder from distributable HUD archive");
+
+            // 10. Basic zone filter (no 60-panel clutter on Killfeed) + Custom visual elements CRUD
+            var layoutPath = Path.Combine(dest, "scripts", "hudlayout.res");
+            var rawLayoutBoxes = VguiLayoutSolver.SolveDocument(dest, VdfParser.ParseFile(layoutPath));
+            var cleanKillfeed = VguiLayoutSolver.FilterForBasicZone(rawLayoutBoxes, "scripts/hudlayout.res");
+            Assert(rawLayoutBoxes.Count > 20 && cleanKillfeed.Count == 1 && cleanKillfeed[0].SectionKey == "HudDeathNotice",
+                "FilterForBasicZone isolated HudDeathNotice from 60+ hudlayout panels");
+
+            var (boxOk, boxKey, _) = HudCustomElementsService.AddCustomBox(layoutPath);
+            var (lblOk, lblKey, _) = HudCustomElementsService.AddCustomLabel(layoutPath, "Mi \"Tag\"\nLine2");
+            var (barOk, barKey, _) = HudCustomElementsService.AddCustomAccentBar(layoutPath);
+            Assert(boxOk && lblOk && barOk &&
+                   HudCustomElementsService.IsCustomElementKey(boxKey) &&
+                   HudControlGrouping.GetFriendlyName(boxKey, boxKey).Contains("Caja Decorativa", StringComparison.Ordinal),
+                "Created CustomBox, CustomLabel (sanitized), and CustomBar cleanly");
+
+            Assert(HudCustomElementsService.UpdateCustomLabelText(layoutPath, lblKey, "Nuevo Título"),
+                "Updated CustomLabel text");
+            var cleanWithCustom = VguiLayoutSolver.FilterForBasicZone(
+                VguiLayoutSolver.SolveDocument(dest, VdfParser.ParseFile(layoutPath)),
+                "scripts/hudlayout.res");
+            Assert(cleanWithCustom.Count == 4 && cleanWithCustom.Any(b => b.SectionKey == lblKey && b.LabelText == "Nuevo Título"),
+                "Custom elements preserved in Basic Killfeed zone and text updated");
+
+            var compositeWithCustom = VguiLayoutSolver.SolveCompositeHud(dest);
+            Assert(compositeWithCustom.Any(b => b.SectionKey == boxKey) && compositeWithCustom.Any(b => b.SectionKey == barKey),
+                "Custom elements rendered in Todo el HUD composite view");
+
+            Assert(HudCustomElementsService.RemoveElement(layoutPath, boxKey) &&
+                   !HudCustomElementsService.RemoveElement(layoutPath, "HudDeathNotice"),
+                "Removed custom element and protected native HudDeathNotice from deletion");
         }
         finally
         {

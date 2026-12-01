@@ -107,6 +107,11 @@ public sealed class VguiLayoutSolver
             {
                 if (isLayoutFile)
                 {
+                    if (box.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase))
+                    {
+                        combined.Add(box);
+                        continue;
+                    }
                     if (!box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
                         continue;
                     // Compact visual band anchored to HudDeathNotice's right edge (RightJustify 1), preserving X moves in both directions
@@ -148,6 +153,62 @@ public sealed class VguiLayoutSolver
         }
 
         return [.. combined.OrderBy(b => b.ZPos)];
+    }
+
+    /// <summary>
+    /// Filters a single <c>.res</c> document for beginner-friendly Basic Mode so unrelated engine
+    /// panels (for example, 60+ panels inside <c>scripts/hudlayout.res</c> when editing Killfeed)
+    /// do not bury the canvas.
+    /// </summary>
+    public static List<SolvedControlBox> FilterForBasicZone(
+        IReadOnlyList<SolvedControlBox> boxes,
+        string? relativeFilePath,
+        double aspectRatio = 16.0 / 9.0)
+    {
+        var rel = (relativeFilePath ?? string.Empty).Replace('\\', '/');
+        double vw = GetVirtualWidth(aspectRatio);
+
+        if (rel.Equals("scripts/hudlayout.res", StringComparison.OrdinalIgnoreCase))
+        {
+            var killfeed = new List<SolvedControlBox>();
+            foreach (var box in boxes)
+            {
+                bool isCustom = box.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase);
+                if (box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
+                {
+                    double compactW = Math.Min(box.Width, 240);
+                    double compactX = box.X + box.Width - compactW;
+                    killfeed.Add(box with { X = compactX, Width = compactW, Height = Math.Min(box.Height, 74) });
+                }
+                else if (isCustom)
+                {
+                    killfeed.Add(box);
+                }
+            }
+            return killfeed;
+        }
+
+        var filtered = new List<SolvedControlBox>();
+        foreach (var box in boxes)
+        {
+            bool isCustom = box.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase);
+            if (!isCustom)
+            {
+                bool isFullTransparentContainer = box.Width >= vw * 0.85 && box.Height >= 400 &&
+                    string.IsNullOrWhiteSpace(box.FillColorRaw) && string.IsNullOrWhiteSpace(box.BgColorRaw);
+                if (isFullTransparentContainer) continue;
+                if (!box.Visible || box.Alpha == 0) continue;
+                if (box.X < -200 || box.Y < -200 || box.X > vw + 200 || box.Y > VirtualHeight + 200) continue;
+                if (box.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
+                    box.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
+                    box.SectionKey.Equals("Crosshair2", StringComparison.OrdinalIgnoreCase) ||
+                    box.SectionKey.Equals("Crosshair3", StringComparison.OrdinalIgnoreCase))
+                    continue;
+            }
+            filtered.Add(box);
+        }
+
+        return [.. filtered.OrderBy(b => b.ZPos)];
     }
 
     /// <summary>
