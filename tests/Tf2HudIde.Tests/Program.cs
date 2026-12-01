@@ -602,8 +602,12 @@ internal static class Program
             "Evaluated live FgColor and Alpha keyframes for HudHealthDyingPulse");
 
         var uberFrame = HudAnimationSimulator.Evaluate(animDoc, scheme, "HudMedicChargedBlink", 0.45);
-        Assert(uberFrame.FgColorOverrides.ContainsKey("ChargeLabel"),
-            "Evaluated Über 100% animation (HudMedicChargedBlink -> ChargeLabel)");
+        var (uberPrimaryColor, _) = HudAnimationSimulator.ReadPrimaryVisualSettings(animDoc, "HudMedicChargedBlink");
+        var hitFrame = HudAnimationSimulator.Evaluate(animDoc, scheme, "Hitmarker", 0.1);
+        Assert(uberFrame.FgColorOverrides.ContainsKey("ChargeLabel") &&
+               uberPrimaryColor.Equals("G_Heal", StringComparison.OrdinalIgnoreCase) &&
+               hitFrame.AlphaOverrides.TryGetValue("Hitmarker", out double hmAlpha) && hmAlpha > 0,
+            "Evaluated Über 100% (G_Heal) and Hitmarker visible alpha fade");
 
         var composite = VguiLayoutSolver.SolveCompositeHud(root);
         var targetBg = composite.FirstOrDefault(b => b.SectionKey.Equals("TargetIDBG", StringComparison.OrdinalIgnoreCase));

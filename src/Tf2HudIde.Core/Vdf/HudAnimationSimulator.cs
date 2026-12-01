@@ -133,13 +133,18 @@ public static class HudAnimationSimulator
         var ev = doc.Events.FirstOrDefault(e => e.Name.Equals(eventName, StringComparison.OrdinalIgnoreCase));
         if (ev == null) return ("255 80 80 255", 0.4);
 
-        var firstColor = ev.Commands.FirstOrDefault(c =>
+        var firstHighlight = ev.Commands.FirstOrDefault(c =>
+            !c.IsBlankOrCommentOnly && !c.IsCommentedTemplate &&
+            c.CommandType.Equals("Animate", StringComparison.OrdinalIgnoreCase) &&
+            c.Property.Contains("color", StringComparison.OrdinalIgnoreCase) &&
+            IsHighlightKeyframe(c));
+        var fallbackColor = ev.Commands.FirstOrDefault(c =>
             !c.IsBlankOrCommentOnly && !c.IsCommentedTemplate &&
             c.CommandType.Equals("Animate", StringComparison.OrdinalIgnoreCase) &&
             c.Property.Contains("color", StringComparison.OrdinalIgnoreCase));
 
         double period = GetEventPeriodSeconds(doc, eventName);
-        return (firstColor?.TargetValue ?? "255 255 255 255", Math.Round(period, 2));
+        return ((firstHighlight ?? fallbackColor)?.TargetValue ?? "255 255 255 255", Math.Round(period, 2));
     }
 
     /// <summary>
@@ -179,10 +184,10 @@ public static class HudAnimationSimulator
 
             if (Math.Abs(speedMultiplier - 1.0) > 0.01)
             {
-                if (cmd.CommandType.Equals("Animate", StringComparison.OrdinalIgnoreCase) && cmd.Duration > 0)
+                if (cmd.CommandType.Equals("Animate", StringComparison.OrdinalIgnoreCase) && (cmd.Duration > 0 || cmd.Delay > 0))
                 {
                     double nextDelay = Math.Round(cmd.Delay * clampedScale, 2);
-                    double nextDur = Math.Max(0.05, Math.Round(cmd.Duration * clampedScale, 2));
+                    double nextDur = cmd.Duration > 0 ? Math.Max(0.05, Math.Round(cmd.Duration * clampedScale, 2)) : 0.0;
                     cmd.RawLine = RewriteTrailingNumbers(cmd.RawLine, nextDelay, nextDur);
                     cmd.Delay = nextDelay;
                     cmd.Duration = nextDur;
@@ -206,6 +211,7 @@ public static class HudAnimationSimulator
     private static string NormalizeElementKey(string element) => element.Trim();
 
     private static bool IsHighlightKeyframe(HudAnimCommand cmd) =>
+        !cmd.TargetValue.Equals("G_White", StringComparison.OrdinalIgnoreCase) &&
         !cmd.TargetValue.Equals("G_HealthValue", StringComparison.OrdinalIgnoreCase) &&
         !cmd.TargetValue.Equals("G_AmmoClipValue", StringComparison.OrdinalIgnoreCase) &&
         !cmd.TargetValue.Equals("G_AmmoReserveValue", StringComparison.OrdinalIgnoreCase);

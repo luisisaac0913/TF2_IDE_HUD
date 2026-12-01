@@ -359,8 +359,17 @@ public sealed class WireframeCanvas : FrameworkElement
     {
         foreach (var box in list)
         {
+            double animAlphaOverride = -1;
+            if (_activeAnimFrame != null &&
+                (_activeAnimFrame.AlphaOverrides.TryGetValue(box.SectionKey, out double aOv) ||
+                 _activeAnimFrame.AlphaOverrides.TryGetValue(box.FieldName, out aOv)))
+            {
+                animAlphaOverride = aOv;
+            }
+
             bool isOffscreen = box.X < -500 || box.Y < -500 || box.X > 2000 || box.Y > 1500;
-            if (!_showHidden && (!box.Visible || box.Alpha == 0 || isOffscreen))
+            bool isHiddenOrZero = !box.Visible || (box.Alpha == 0 && animAlphaOverride <= 0);
+            if (!_showHidden && (isHiddenOrZero || isOffscreen))
                 continue;
 
             double absX = parentX + box.X;

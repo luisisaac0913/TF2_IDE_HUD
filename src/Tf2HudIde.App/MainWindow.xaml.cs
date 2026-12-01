@@ -1372,6 +1372,16 @@ public partial class MainWindow : Window
         var stack = new StackPanel();
         stack.Children.Add(new TextBlock { Text = "Scoreboard y Menú (1-Clic)", FontWeight = FontWeights.Bold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
 
+        int sbAlpha = HudZonePresetsService.ReadScoreboardOpacity(_activeProjectRoot);
+        var sbAlphaLbl = new TextBlock { Text = $"Opacidad Scoreboard: {sbAlpha}", FontSize = 10.5, Foreground = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray };
+        var sbSlider = new Slider { Minimum = 0, Maximum = 255, Value = sbAlpha, IsSnapToTickEnabled = true, TickFrequency = 10, Margin = new Thickness(0, 2, 0, 8) };
+        sbSlider.ValueChanged += (_, _) => sbAlphaLbl.Text = $"Opacidad Scoreboard: {(int)sbSlider.Value}";
+        sbSlider.PreviewMouseLeftButtonUp += (_, _) =>
+        {
+            if (HudZonePresetsService.SetScoreboardOpacity(_activeProjectRoot, (int)sbSlider.Value))
+                RefreshAfterTokenEdit("resource/ui/scoreboard.res");
+        };
+
         var sbWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
         void AddSbBtn(string label, ScoreboardPresetKind kind)
         {
@@ -1379,7 +1389,11 @@ public partial class MainWindow : Window
             b.Click += (_, _) =>
             {
                 var (ok, msg) = HudZonePresetsService.ApplyScoreboardPreset(_activeProjectRoot, kind);
-                if (ok) RefreshAfterTokenEdit("resource/ui/scoreboard.res");
+                if (ok)
+                {
+                    sbSlider.Value = HudZonePresetsService.ReadScoreboardOpacity(_activeProjectRoot);
+                    RefreshAfterTokenEdit("resource/ui/scoreboard.res");
+                }
                 ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
             };
             sbWrap.Children.Add(b);
@@ -1388,35 +1402,8 @@ public partial class MainWindow : Window
         AddSbBtn("12v12 Casual", ScoreboardPresetKind.Casual12v12);
         AddSbBtn("Minimal", ScoreboardPresetKind.MinimalTransparent);
         stack.Children.Add(sbWrap);
-
-        int sbAlpha = HudZonePresetsService.ReadScoreboardOpacity(_activeProjectRoot);
-        var sbAlphaLbl = new TextBlock { Text = $"Opacidad Scoreboard: {sbAlpha}", FontSize = 10.5, Foreground = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray };
-        var sbSlider = new Slider { Minimum = 0, Maximum = 255, Value = sbAlpha, IsSnapToTickEnabled = true, TickFrequency = 10, Margin = new Thickness(0, 2, 0, 8) };
-        sbSlider.ValueChanged += (_, _) => sbAlphaLbl.Text = $"Opacidad Scoreboard: {(int)sbSlider.Value}";
-        sbSlider.PreviewMouseLeftButtonUp += (_, _) =>
-        {
-            if (HudZonePresetsService.SetScoreboardOpacity(_activeProjectRoot, (int)sbSlider.Value))
-                RefreshAfterTokenEdit("resource/clientscheme_colors.res");
-        };
         stack.Children.Add(sbAlphaLbl);
         stack.Children.Add(sbSlider);
-
-        var menuWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-        void AddMenuBtn(string label, MainMenuPresetKind kind)
-        {
-            var b = new Button { Style = btnSec, Content = label, Padding = new Thickness(7, 3, 7, 3), Margin = new Thickness(0, 0, 4, 4), FontSize = 10.5 };
-            b.Click += (_, _) =>
-            {
-                var (ok, msg) = HudZonePresetsService.ApplyMainMenuPreset(_activeProjectRoot, kind);
-                if (ok) RefreshAfterTokenEdit("resource/ui/mainmenuoverride.res");
-                ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
-            };
-            menuWrap.Children.Add(b);
-        }
-        AddMenuBtn("Menú Moderno", MainMenuPresetKind.ModernMinimal);
-        AddMenuBtn("Menú Clásico", MainMenuPresetKind.ClassicFull);
-        AddMenuBtn("Fondo Activo", MainMenuPresetKind.CustomBackgroundActive);
-        stack.Children.Add(menuWrap);
 
         int ovAlpha = HudZonePresetsService.ReadMainMenuOverlayOpacity(_activeProjectRoot);
         var ovAlphaLbl = new TextBlock { Text = $"Oscurecer Fondo Menú: {ovAlpha}", FontSize = 10.5, Foreground = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray };
@@ -1427,6 +1414,27 @@ public partial class MainWindow : Window
             if (HudZonePresetsService.SetMainMenuOverlayOpacity(_activeProjectRoot, (int)ovSlider.Value))
                 RefreshAfterTokenEdit("resource/clientscheme_colors.res");
         };
+
+        var menuWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        void AddMenuBtn(string label, MainMenuPresetKind kind)
+        {
+            var b = new Button { Style = btnSec, Content = label, Padding = new Thickness(7, 3, 7, 3), Margin = new Thickness(0, 0, 4, 4), FontSize = 10.5 };
+            b.Click += (_, _) =>
+            {
+                var (ok, msg) = HudZonePresetsService.ApplyMainMenuPreset(_activeProjectRoot, kind);
+                if (ok)
+                {
+                    ovSlider.Value = HudZonePresetsService.ReadMainMenuOverlayOpacity(_activeProjectRoot);
+                    RefreshAfterTokenEdit("resource/ui/mainmenuoverride.res");
+                }
+                ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
+            };
+            menuWrap.Children.Add(b);
+        }
+        AddMenuBtn("Menú Moderno", MainMenuPresetKind.ModernMinimal);
+        AddMenuBtn("Menú Clásico", MainMenuPresetKind.ClassicFull);
+        AddMenuBtn("Fondo Activo", MainMenuPresetKind.CustomBackgroundActive);
+        stack.Children.Add(menuWrap);
         stack.Children.Add(ovAlphaLbl);
         stack.Children.Add(ovSlider);
 
