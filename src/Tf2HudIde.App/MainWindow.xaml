@@ -13,11 +13,11 @@
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <Grid>
-        <!-- VS 2026 START HUB (Shown at startup before opening a HUD project) -->
-        <controls:StartHubView x:Name="StartHub" Visibility="Visible"/>
+        <!-- Fallback Start Hub (kept collapsed; Launcher app handles Start Hub externally) -->
+        <controls:StartHubView x:Name="StartHub" Visibility="Collapsed"/>
 
-        <!-- FULL IDE WORKSPACE -->
-        <Grid x:Name="IdeShellGrid" Visibility="Collapsed">
+        <!-- FULL IDE WORKSPACE (Opens directly like Visual Studio IDE) -->
+        <Grid x:Name="IdeShellGrid" Visibility="Visible">
             <Grid.RowDefinitions>
                 <RowDefinition Height="58"/>
                 <RowDefinition Height="*"/>
@@ -40,22 +40,26 @@
                 <!-- Brand + Home + Active Project + Mode -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource DuoSecondaryButton}" Padding="9,5" Margin="0,0,8,0"
-                            Click="GoHome_Click" ToolTip="Volver al Centro de Inicio (Proyectos y Nuevo HUD)">
+                            Click="GoHome_Click" ToolTip="Abrir Launcher / Proyectos y Actualizaciones GitHub">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource IconHome}" Width="14" Height="14" Stretch="Uniform"
                                   Fill="{DynamicResource DuoGreenBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                            <TextBlock Text="Inicio" FontWeight="Bold"/>
+                            <TextBlock Text="Launcher" FontWeight="Bold"/>
                         </StackPanel>
                     </Button>
 
                     <Button Style="{StaticResource DuoSecondaryButton}" Padding="10,5" Click="BrowseProject_Click"
-                            ToolTip="Cambiar carpeta de HUD">
+                            ToolTip="Abrir carpeta de HUD">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource IconFolder}" Width="14" Height="14" Stretch="Uniform"
                                   Fill="{DynamicResource DuoBlueBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBlock x:Name="ProjectNameLabel" Text="Sin proyecto" FontWeight="Bold"/>
                         </StackPanel>
                     </Button>
+
+                    <Button x:Name="CloseProjectBtn" Style="{StaticResource DuoSecondaryButton}" Visibility="Collapsed"
+                            Padding="8,5" Margin="4,0,0,0" Content="✕" Click="CloseProject_Click"
+                            ToolTip="Cerrar proyecto actual y limpiar editor"/>
 
                     <ToggleButton x:Name="EditorModeToggle" Style="{StaticResource DuoPillToggle}"
                                   Margin="8,0,0,0" Click="EditorModeToggle_Click"

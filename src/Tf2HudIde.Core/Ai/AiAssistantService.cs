@@ -212,6 +212,22 @@ Usa solo las claves necesarias en cada acción. Si el usuario solo hace una preg
             if (!string.IsNullOrWhiteSpace(fallback))
                 (status, body) = await PostGeminiAsync(client, baseUrl, fallback, settings.ApiKey.Trim(), payloadJson, ct);
         }
+        else if ((int)status == 503 || (int)status == 429)
+        {
+            // Brief retry then try an alternate available Gemini Flash/Pro model during peak demand spikes
+            await Task.Delay(550, ct);
+            (status, body) = await PostGeminiAsync(client, baseUrl, model, settings.ApiKey.Trim(), payloadJson, ct);
+            if ((int)status == 503 || (int)status == 429)
+            {
+                var candidates = await FetchGeminiSupportedModelsAsync(client, baseUrl, settings.ApiKey.Trim(), ct);
+                var alt = candidates.FirstOrDefault(m =>
+                    !m.Equals(model, StringComparison.OrdinalIgnoreCase) &&
+                    m.Contains("gemini", StringComparison.OrdinalIgnoreCase) &&
+                    (m.Contains("flash", StringComparison.OrdinalIgnoreCase) || m.Contains("pro", StringComparison.OrdinalIgnoreCase)));
+                if (!string.IsNullOrWhiteSpace(alt))
+                    (status, body) = await PostGeminiAsync(client, baseUrl, alt, settings.ApiKey.Trim(), payloadJson, ct);
+            }
+        }
 
         if ((int)status < 200 || (int)status >= 300)
             throw new HttpRequestException($"Error Gemini ({(int)status}): {TruncateError(body)}");

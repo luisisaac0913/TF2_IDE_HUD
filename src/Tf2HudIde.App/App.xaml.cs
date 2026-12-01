@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using Tf2HudIde.Core.Projects;
 
 namespace Tf2HudIde.App;
 
@@ -21,15 +22,11 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        var opts = EditorLaunchOptions.Parse(e.Args);
 
-        int renderIdx = Array.FindIndex(e.Args, a => a.Equals("--render-guide", StringComparison.OrdinalIgnoreCase));
-        if (renderIdx >= 0)
+        if (opts.RenderGuideOutDir != null)
         {
-            string outDir = renderIdx + 1 < e.Args.Length
-                ? e.Args[renderIdx + 1]
-                : Path.Combine(AppContext.BaseDirectory, "guide-screenshots");
-
-            var win = new MainWindow
+            var win = new MainWindow(new EditorLaunchOptions(null, null, true, false, null, opts.RenderGuideOutDir))
             {
                 ShowActivated = false,
                 ShowInTaskbar = false,
@@ -40,12 +37,12 @@ public partial class App : Application
             };
             MainWindow = win;
             win.Show();
-            await win.CaptureGuideScreenshotsAsync(outDir);
+            await win.CaptureGuideScreenshotsAsync(opts.RenderGuideOutDir);
             Shutdown(0);
             return;
         }
 
-        var main = new MainWindow();
+        var main = new MainWindow(opts);
         MainWindow = main;
         main.Show();
     }

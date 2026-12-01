@@ -4,7 +4,7 @@ Estas reglas aplican siempre al trabajar dentro de `tf2-hud-ide/`. La documentac
 
 ## 1. Arquitectura y Alcance
 - Mantener la aplicación **ultra ligera en .NET 11 WPF puro (`net11.0-windows`)**, sin Electron, WebView2 ni dependencias externas pesadas en `Tf2HudIde.Core` o `Tf2HudIde.Tests`.
-- Mantener el layout de productividad tipo **VS Code** (`MainWindow.xaml`) arrancando siempre en el **Centro de Inicio estilo VS 2026 (`StartHubView`)** para elegir recientes o crear un nuevo HUD en modo `BasicVisual` o `AdvancedCode` (registrado en `ide-projects.json` fuera de la carpeta del HUD).
+- Mantener la arquitectura dual estilo **Visual Studio 2026**: **`Tf2HudIde.Launcher`** (Launcher, creación/gestión de HUDs recientes y actualizador híbrido desde GitHub `luisisaac0913/TF2_IDE_HUD`) y **`Tf2HudIde.App`** (`Tf2HudIde.exe`, Editor directo con `--project`, `--empty`, `--guides` y registro en `ide-projects.json` fuera de la carpeta del HUD).
 - Mantener el acceso a **Guías de Usuario (`UserGuidesView`)** justo debajo del icono del rayo (`NavDeploy`) en la Activity Bar izquierda, con capturas actualizadas en `Documentacion/imagenes/`.
 - Mantener la copia guía de ToonHUD intacta en `templates/toonhud-base/` como referencia de solo lectura para `HudGuideService` y restauración de archivos; nunca mezclar archivos del IDE dentro de un paquete HUD de `tf/custom/`.
 

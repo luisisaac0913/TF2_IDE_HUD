@@ -90,7 +90,7 @@ public static class AiHudActionExecutor
                     }
                     else if (!string.IsNullOrWhiteSpace(action.XPos) || !string.IsNullOrWhiteSpace(action.YPos))
                     {
-                        var sec = root.FindSection(action.ControlKey.Trim());
+                        var sec = root.FindSectionRecursive(action.ControlKey.Trim());
                         if (sec == null) break;
                         double w = VguiLayoutSolver.ResolveAxisSize(sec.GetValue("wide", minmode), vw, 60);
                         double h = VguiLayoutSolver.ResolveAxisSize(sec.GetValue("tall", minmode), vh, 24);
@@ -153,10 +153,11 @@ public static class AiHudActionExecutor
                         action.PropertyValue == null) break;
 
                     var doc = VdfParser.ParseFile(full);
-                    var sec = doc.PrimarySection?.FindSection(action.ControlKey.Trim());
+                    var sec = doc.PrimarySection?.FindSectionRecursive(action.ControlKey.Trim());
                     if (sec == null) break;
 
-                    sec.SetOrAddProperty(action.PropertyKey.Trim(), action.PropertyValue);
+                    var existingProp = sec.GetProperty(action.PropertyKey.Trim(), minmode);
+                    sec.SetOrAddProperty(action.PropertyKey.Trim(), action.PropertyValue, existingProp?.Condition);
                     File.WriteAllText(full, doc.ToText());
                     applied++;
                     touched.Add(rel);

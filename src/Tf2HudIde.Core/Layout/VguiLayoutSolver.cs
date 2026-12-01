@@ -82,9 +82,9 @@ public sealed class VguiLayoutSolver
                 {
                     if (!box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    // Compact visual band (top-right killfeed rows) so it doesn't cover Ammo hit-testing below
+                    // Compact visual band anchored to HudDeathNotice's right edge (RightJustify 1), preserving X moves in both directions
                     double compactW = Math.Min(box.Width, 240);
-                    double compactX = Math.Max(vw - compactW - 12, box.X);
+                    double compactX = box.X + box.Width - compactW;
                     combined.Add(box with { X = compactX, Width = compactW, Height = Math.Min(box.Height, 74) });
                     continue;
                 }

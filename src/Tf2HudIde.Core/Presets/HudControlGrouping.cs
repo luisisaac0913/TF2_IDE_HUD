@@ -61,16 +61,16 @@ public static class HudControlGrouping
 
     public static string FindPrimaryControlKey(VdfSectionNode root, string clickedKey)
     {
-        if (root.FindSection(clickedKey) == null) return clickedKey;
+        if (root.FindSectionRecursive(clickedKey) == null) return clickedKey;
 
         foreach (var suffix in LinkSuffixes)
         {
             if (clickedKey.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             {
                 var stem = clickedKey[..^suffix.Length];
-                if (root.FindSection(stem) != null) return stem;
-                if (root.FindSection("G_" + stem) != null) return "G_" + stem;
-                if (stem.StartsWith("G_", StringComparison.OrdinalIgnoreCase) && root.FindSection(stem[2..]) != null)
+                if (root.FindSectionRecursive(stem) != null) return stem;
+                if (root.FindSectionRecursive("G_" + stem) != null) return "G_" + stem;
+                if (stem.StartsWith("G_", StringComparison.OrdinalIgnoreCase) && root.FindSectionRecursive(stem[2..]) != null)
                     return stem[2..];
             }
         }
@@ -129,7 +129,7 @@ public static class HudControlGrouping
         var keys = FindLinkedGroupKeys(root, primaryOrClickedKey);
         foreach (var key in keys)
         {
-            var sec = root.FindSection(key);
+            var sec = root.FindSectionRecursive(key);
             if (sec == null) continue;
 
             string xKey = minmode && sec.FindProperties("xpos_minmode").Any() ? "xpos_minmode" : "xpos";
@@ -139,13 +139,15 @@ public static class HudControlGrouping
 
             double w = VguiLayoutSolver.ResolveAxisSize(sec.GetValue(wKey, false, platform), parentW, 60);
             double h = VguiLayoutSolver.ResolveAxisSize(sec.GetValue(hKey, false, platform), parentH, 24);
-            var oldX = sec.GetValue(xKey, false, platform);
-            var oldY = sec.GetValue(yKey, false, platform);
+            var oldXProp = sec.GetProperty(xKey, false, platform);
+            var oldYProp = sec.GetProperty(yKey, false, platform);
+            var oldX = oldXProp?.Value;
+            var oldY = oldYProp?.Value;
             double x = VguiLayoutSolver.ResolveAxisPos(oldX, parentW, w, 0);
             double y = VguiLayoutSolver.ResolveAxisPos(oldY, parentH, h, 0);
 
-            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldX, x + deltaX, parentW, w));
-            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldY, y + deltaY, parentH, h));
+            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldX, x + deltaX, parentW, w), oldXProp?.Condition);
+            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldY, y + deltaY, parentH, h), oldYProp?.Condition);
         }
     }
 
@@ -167,26 +169,28 @@ public static class HudControlGrouping
 
         foreach (var key in keys)
         {
-            var sec = root.FindSection(key);
+            var sec = root.FindSectionRecursive(key);
             if (sec == null) continue;
 
             string wKey = minmode && sec.FindProperties("wide_minmode").Any() ? "wide_minmode" : "wide";
             string hKey = minmode && sec.FindProperties("tall_minmode").Any() ? "tall_minmode" : "tall";
 
-            var oldWExpr = sec.GetValue(wKey, false, platform);
-            var oldHExpr = sec.GetValue(hKey, false, platform);
+            var oldWProp = sec.GetProperty(wKey, false, platform);
+            var oldHProp = sec.GetProperty(hKey, false, platform);
+            var oldWExpr = oldWProp?.Value;
+            var oldHExpr = oldHProp?.Value;
 
             if (oldWExpr == null || !oldWExpr.Trim().StartsWith('f'))
             {
                 double w = VguiLayoutSolver.ResolveAxisSize(oldWExpr, parentW, 60);
                 int nw = Math.Clamp((int)Math.Round(w * scaleRatio), 8, 600);
-                sec.SetOrAddProperty(wKey, nw.ToString(CultureInfo.InvariantCulture));
+                sec.SetOrAddProperty(wKey, nw.ToString(CultureInfo.InvariantCulture), oldWProp?.Condition);
             }
             if (oldHExpr == null || !oldHExpr.Trim().StartsWith('f'))
             {
                 double h = VguiLayoutSolver.ResolveAxisSize(oldHExpr, parentH, 24);
                 int nh = Math.Clamp((int)Math.Round(h * scaleRatio), 8, 480);
-                sec.SetOrAddProperty(hKey, nh.ToString(CultureInfo.InvariantCulture));
+                sec.SetOrAddProperty(hKey, nh.ToString(CultureInfo.InvariantCulture), oldHProp?.Condition);
             }
 
             var fontName = sec.GetValue("font", minmode, platform);
@@ -256,8 +260,8 @@ public static class HudControlGrouping
 
         foreach (var key in groupKeys)
         {
-            var baseSec = baseRoot.FindSection(key);
-            var projSec = projRoot.FindSection(key);
+            var baseSec = baseRoot.FindSectionRecursive(key);
+            var projSec = projRoot.FindSectionRecursive(key);
             if (baseSec == null || projSec == null) continue;
 
             foreach (var baseProp in baseSec.Properties)

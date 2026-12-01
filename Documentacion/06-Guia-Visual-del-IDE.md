@@ -4,19 +4,19 @@ Esta guía muestra cada pantalla del IDE usando capturas renderizadas directamen
 
 ---
 
-## 1. Centro de Inicio (Estilo Visual Studio 2026 Community)
+## 1. Launcher Independiente, Proyectos y Actualizador GitHub (`Tf2HudIde.Launcher.exe`)
 
-![Centro de Inicio estilo VS 2026](imagenes/05-start-hub-proyectos.png)
+![Launcher estilo VS 2026](imagenes/05-start-hub-proyectos.png)
 
-Al iniciar el IDE **no abre un proyecto directamente**: aterriza en el Centro de Inicio con tus **Proyectos recientes** a la izquierda (indicando el modo `BÁSICO` o `AVANZADO`) y las acciones de **Comenzar** a la derecha (*Crear un nuevo HUD*, *Abrir carpeta*, *Guías de Usuario*, o *Continuar sin proyecto*).
+Ejecutable independiente (`Tf2HudIde.Launcher.exe`) que actúa como **Centro de Proyectos y Actualizador GitHub**: lista tus **Proyectos recientes** (abriendo ventanas dedicadas de `Tf2HudIde.exe --project ...`), permite abrir un **Editor vacío** (`--empty`), lanzar **Guías**, o buscar e instalar actualizaciones desde `luisisaac0913/TF2_IDE_HUD` sin bloquear los archivos del editor.
 
 ---
 
-## 2. Asistente para Crear un Nuevo HUD
+## 2. Asistente para Crear un Nuevo HUD (con Git opcional)
 
 ![Wizard de Nuevo HUD](imagenes/06-wizard-nuevo-hud.png)
 
-Permite definir el **Nombre del HUD** (actualizando `info.vdf`), elegir la carpeta destino, opcionalmente crear el Junction en `tf/custom`, y escoger entre **Configuración Básica (Visual y Sencilla)** o **Configuración Avanzada (Código VDF + Completo)**.
+Permite definir el **Nombre del HUD** (actualizando `info.vdf`), elegir carpeta destino, vincular en `tf/custom`, **inicializar opcionalmente un repositorio Git (`main`)**, y escoger entre **Configuración Básica** o **Configuración Avanzada** antes de abrir directo el Editor.
 
 ---
 

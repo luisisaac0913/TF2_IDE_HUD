@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -105,10 +106,14 @@ public partial class MainWindow : Window
     private bool _isCompositeHudView;
     private bool _isAiChatOpen;
 
-    public MainWindow()
+    public MainWindow() : this(new EditorLaunchOptions(null, null, true, false, null, null))
+    {
+    }
+
+    public MainWindow(EditorLaunchOptions launchOptions)
     {
         InitializeComponent();
-        InitializePathsAndLoad();
+        InitializePathsAndLoad(launchOptions);
 
         CodeEditor.TextModified += CodeEditor_TextModified;
         Wireframe.BoxSelected += Wireframe_BoxSelected;
@@ -147,9 +152,9 @@ public partial class MainWindow : Window
         AiChatPanel.ApplyActionsRequested += (_, actions) => ApplyAiHudActions(actions);
     }
 
-    private void InitializePathsAndLoad()
+    private void InitializePathsAndLoad(EditorLaunchOptions launchOptions)
     {
-        _ideRoot = LocateIdeRoot();
+        _ideRoot = HudProjectManager.LocateIdeRoot();
         _baseTemplateRoot = Path.Combine(_ideRoot, "templates", "toonhud-base");
         _guideService = new HudGuideService(_baseTemplateRoot);
         _projectManager = new HudProjectManager(_ideRoot);
@@ -189,13 +194,15 @@ public partial class MainWindow : Window
         };
         StartHub.OpenGuidesRequested += (_, _) =>
         {
+            ResetWorkspaceToEmpty();
             EnterIdeWorkspace();
             SelectSidebar("UserGuides");
         };
         StartHub.ContinueEmptyRequested += (_, _) =>
         {
+            ResetWorkspaceToEmpty();
             EnterIdeWorkspace();
-            SelectSidebar("UserGuides");
+            SelectSidebar("Explorer");
         };
         StartHub.ThemeToggleRequested += (_, _) =>
         {
@@ -206,8 +213,56 @@ public partial class MainWindow : Window
         UserGuidesPanel.Initialize(_ideRoot);
         UserGuidesPanel.GuideActionRequested += UserGuidesPanel_GuideActionRequested;
 
-        // Always start in VS 2026-style Start Hub (no project auto-loaded)
-        ShowStartHub();
+        ResetWorkspaceToEmpty();
+        EnterIdeWorkspace();
+
+        if (!string.IsNullOrWhiteSpace(launchOptions.ProjectPath) && Directory.Exists(launchOptions.ProjectPath))
+        {
+            LoadProject(launchOptions.ProjectPath, launchOptions.ExplicitMode);
+            if (!string.IsNullOrWhiteSpace(launchOptions.AutoLinkHudName))
+            {
+                CustomHudNameBox.Text = launchOptions.AutoLinkHudName;
+                RefreshDeployStatus();
+            }
+        }
+        else if (launchOptions.OpenGuides)
+        {
+            SelectSidebar("UserGuides");
+        }
+    }
+
+    private void ResetWorkspaceToEmpty()
+    {
+        _activeProjectRoot = string.Empty;
+        _activeFilePath = null;
+        _activeRelativePath = null;
+        _activeVdfDoc = null;
+        _activeAnimDoc = null;
+        _selectedBox = null;
+        _isCompositeHudView = false;
+        _schemeIndex = null;
+        _rootTreeNode = null;
+        _allFiles.Clear();
+        _allSchemeItems.Clear();
+
+        ProjectNameLabel.Text = "Sin proyecto";
+        CloseProjectBtn.Visibility = Visibility.Collapsed;
+        ActiveFileTitle.Text = "Sin proyecto abierto (usa Launcher o Abrir carpeta)";
+        FileTreeView.ItemsSource = null;
+        TokensHost.Children.Clear();
+        GuideCardsHost.Children.Clear();
+        SchemeListBox.ItemsSource = null;
+        DiagnosticsList.ItemsSource = null;
+        CodeEditor.Text = string.Empty;
+        AnimTimeline.Visibility = Visibility.Collapsed;
+        Wireframe.Visibility = Visibility.Visible;
+        Wireframe.SelectedKey = null;
+        Wireframe.SetScene([], null, _aspectRatio);
+        SetDirty(false);
+        ModifiedVsBasePill.Visibility = Visibility.Collapsed;
+        ShowInspectorEmpty();
+        UpdateUndoRedoButtons();
+        AiChatPanel.RefreshContextBadge();
     }
 
     private void ShowStartHub()
@@ -223,24 +278,14 @@ public partial class MainWindow : Window
         IdeShellGrid.Visibility = Visibility.Visible;
     }
 
-    private static string LocateIdeRoot()
-    {
-        var dir = AppContext.BaseDirectory;
-        for (int i = 0; i < 6 && dir != null; i++)
-        {
-            if (Directory.Exists(Path.Combine(dir, "templates", "toonhud-base")))
-                return dir;
-            dir = Directory.GetParent(dir)?.FullName;
-        }
-        return @"c:\Users\luisi\Downloads\tf2-hud-ide";
-    }
-
     private void LoadProject(string rootPath, HudEditorMode? explicitMode = null)
     {
         if (!Directory.Exists(rootPath)) return;
         _activeProjectRoot = rootPath;
         var hudName = Path.GetFileName(rootPath.TrimEnd('\\', '/'));
         ProjectNameLabel.Text = hudName;
+        CloseProjectBtn.Visibility = Visibility.Visible;
+        UserGuidesPanel.Visibility = Visibility.Collapsed;
 
         var mode = explicitMode ?? _projectManager?.GetProjectMode(rootPath) ?? HudEditorMode.AdvancedCode;
         _projectManager?.RegisterOrUpdate(hudName, rootPath, mode);
@@ -712,7 +757,7 @@ public partial class MainWindow : Window
             : Visibility.Collapsed;
 
         // Read raw values directly from CST if present so we preserve expressions like "cs-0.5" or "G_HealthValue"
-        var sec = _activeVdfDoc?.PrimarySection?.FindSection(box.SectionKey);
+        var sec = _activeVdfDoc?.PrimarySection?.FindSectionRecursive(box.SectionKey);
         InspXpos.Text = sec?.GetValue("xpos", _minmode) ?? ((int)Math.Round(box.X)).ToString(CultureInfo.InvariantCulture);
         InspYpos.Text = sec?.GetValue("ypos", _minmode) ?? ((int)Math.Round(box.Y)).ToString(CultureInfo.InvariantCulture);
         InspWide.Text = sec?.GetValue("wide", _minmode) ?? ((int)Math.Round(box.Width)).ToString(CultureInfo.InvariantCulture);
@@ -751,8 +796,13 @@ public partial class MainWindow : Window
     {
         EnsureActiveDocForBox(e.Box);
         if (_activeVdfDoc?.PrimarySection == null) return;
-        var sec = _activeVdfDoc.PrimarySection.FindSection(e.Box.SectionKey);
-        if (sec == null) return;
+        var sec = _activeVdfDoc.PrimarySection.FindSectionRecursive(e.Box.SectionKey);
+        if (sec == null)
+        {
+            ShowToast("Elemento heredado de #base: no se pudo editar aquí", ToastKind.Warning);
+            RefreshWireframeAndDiagnostics();
+            return;
+        }
 
         double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
         double vh = VguiLayoutSolver.VirtualHeight;
@@ -772,13 +822,15 @@ public partial class MainWindow : Window
             string wKey = _minmode && sec.FindProperties("wide_minmode").Any() ? "wide_minmode" : "wide";
             string hKey = _minmode && sec.FindProperties("tall_minmode").Any() ? "tall_minmode" : "tall";
 
-            var oldX = sec.GetValue(xKey);
-            var oldY = sec.GetValue(yKey);
+            var oldXProp = sec.GetProperty(xKey);
+            var oldYProp = sec.GetProperty(yKey);
+            var oldWProp = sec.GetProperty(wKey);
+            var oldHProp = sec.GetProperty(hKey);
 
-            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldX, e.NewX, vw, e.NewW));
-            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldY, e.NewY, vh, e.NewH));
-            sec.SetOrAddProperty(wKey, ((int)Math.Round(e.NewW)).ToString(CultureInfo.InvariantCulture));
-            sec.SetOrAddProperty(hKey, ((int)Math.Round(e.NewH)).ToString(CultureInfo.InvariantCulture));
+            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldXProp?.Value, e.NewX, vw, e.NewW), oldXProp?.Condition);
+            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldYProp?.Value, e.NewY, vh, e.NewH), oldYProp?.Condition);
+            sec.SetOrAddProperty(wKey, ((int)Math.Round(e.NewW)).ToString(CultureInfo.InvariantCulture), oldWProp?.Condition);
+            sec.SetOrAddProperty(hKey, ((int)Math.Round(e.NewH)).ToString(CultureInfo.InvariantCulture), oldHProp?.Condition);
         }
 
         var updated = _activeVdfDoc.ToText();
@@ -794,7 +846,7 @@ public partial class MainWindow : Window
     private void ApplyInspector_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedBox == null || _activeVdfDoc?.PrimarySection == null) return;
-        var sec = _activeVdfDoc.PrimarySection.FindSection(_selectedBox.SectionKey);
+        var sec = _activeVdfDoc.PrimarySection.FindSectionRecursive(_selectedBox.SectionKey);
         if (sec == null)
         {
             MessageBox.Show("Este bloque proviene de #base. Para sobrescribirlo, añade la sección al archivo actual.",
@@ -1453,7 +1505,35 @@ public partial class MainWindow : Window
         SelectSidebar(tag);
     }
 
-    private void GoHome_Click(object sender, RoutedEventArgs e) => ShowStartHub();
+    private void GoHome_Click(object sender, RoutedEventArgs e)
+    {
+        var launcher = ResolveLauncherExePath();
+        if (launcher != null)
+        {
+            Process.Start(new ProcessStartInfo { FileName = launcher, UseShellExecute = true });
+            ShowToast("Abriendo Launcher de Proyectos y Actualizaciones...", ToastKind.Info);
+            return;
+        }
+        ShowStartHub();
+    }
+
+    private void CloseProject_Click(object sender, RoutedEventArgs e)
+    {
+        ResetWorkspaceToEmpty();
+        SelectSidebar("Explorer");
+        ShowToast("Proyecto cerrado — editor listo y vacío", ToastKind.Info);
+    }
+
+    private string? ResolveLauncherExePath()
+    {
+        string[] candidates =
+        [
+            Path.Combine(AppContext.BaseDirectory, "Tf2HudIde.Launcher.exe"),
+            Path.Combine(_ideRoot, "src", "Tf2HudIde.Launcher", "bin", "Release", "net11.0-windows", "Tf2HudIde.Launcher.exe"),
+            Path.Combine(_ideRoot, "src", "Tf2HudIde.Launcher", "bin", "Debug", "net11.0-windows", "Tf2HudIde.Launcher.exe")
+        ];
+        return candidates.FirstOrDefault(File.Exists);
+    }
 
     private void EditorModeToggle_Click(object sender, RoutedEventArgs e)
     {

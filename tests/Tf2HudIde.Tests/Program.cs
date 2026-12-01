@@ -7,6 +7,7 @@ using Tf2HudIde.Core.Packaging;
 using Tf2HudIde.Core.Presets;
 using Tf2HudIde.Core.Projects;
 using Tf2HudIde.Core.Scheme;
+using Tf2HudIde.Core.Updates;
 using Tf2HudIde.Core.Vdf;
 
 namespace Tf2HudIde.Tests;
@@ -31,6 +32,7 @@ internal static class Program
         RunSuite("ExporterAndPresetsTests (ZIP, Diff, Presets lossless)", () => TestExporterAndPresets(templateRoot));
         RunSuite("HudGroupingAndCompositeTests (Shadow group move, font+box scale, composite HUD)", () => TestHudGroupingAndComposite(templateRoot));
         RunSuite("StudioV3AndAiActionsTests (Palettes, .ttf fonts, single restore, overlaps, AI BYOK)", () => TestStudioV3AndAiActions(templateRoot));
+        RunSuite("LauncherAndUpdaterTests (CLI launch options, GitHub commits/releases, HUD git init)", () => TestLauncherAndUpdater(templateRoot));
 
         Console.WriteLine();
         Console.WriteLine($"TOTAL: {_passed} passed, {_failed} failed.");
@@ -307,10 +309,32 @@ internal static class Program
                 "Composite HUD includes HudDeathNotice (Killfeed)");
             Assert(!composite.Any(b => b.SectionKey == "IndividualChargesLabel" || b.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase)),
                 "Composite HUD omits noisy Vaccinator/Crosshair overlays");
+
+            // Regression: Killfeed (HudDeathNotice) must stay where moved left instead of snapping back right
+            var layoutPath = Path.Combine(proj, "scripts", "hudlayout.res");
+            var layoutDoc = VdfParser.ParseFile(layoutPath);
+            double kfBeforeX = composite.First(b => b.SectionKey == "HudDeathNotice").X;
+            HudControlGrouping.MoveControlGroup(layoutDoc.PrimarySection!, "HudDeathNotice", -150, 20, vw, 480, false);
+            File.WriteAllText(layoutPath, layoutDoc.ToText());
+            var compositeAfterKf = VguiLayoutSolver.SolveCompositeHud(proj, 16.0 / 9.0, false);
+            double kfAfterX = compositeAfterKf.First(b => b.SectionKey == "HudDeathNotice").X;
+            Assert(Math.Abs((kfBeforeX - 150) - kfAfterX) < 1.5,
+                $"HudDeathNotice moved left without snapping back ({kfBeforeX} -> {kfAfterX})");
+
+            // Regression: [$WIN32] conditional coordinates update in-place instead of being shadowed
+            var condVdf = VdfParser.Parse("\"Root\" { \"Item\" { \"xpos\" \"100\" [$WIN32] \"ypos\" \"20\" [$WIN32] \"wide\" \"40\" \"tall\" \"20\" } }", "cond.res");
+            HudControlGrouping.MoveControlGroup(condVdf.PrimarySection!, "Item", -30, 15, vw, 480, false);
+            Assert(condVdf.PrimarySection!.FindSectionRecursive("Item")!.GetValue("xpos", false, "WINDOWS") == "70",
+                "Conditional [$WIN32] xpos updated in place (-30)");
         }
         finally
         {
-            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+            if (Directory.Exists(tempDir))
+            {
+                foreach (var f in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(tempDir, recursive: true);
+            }
         }
     }
 
@@ -433,7 +457,69 @@ internal static class Program
         }
         finally
         {
-            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+            if (Directory.Exists(tempDir))
+            {
+                foreach (var f in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static void TestLauncherAndUpdater(string root)
+    {
+        // 1. CLI launch arguments parsing & round-trip formatting
+        var projDir = root;
+        var optsProj = EditorLaunchOptions.Parse(["--project", projDir, "--mode", "BasicVisual", "--autolink", "MiHud"]);
+        Assert(!optsProj.OpenEmpty && optsProj.ProjectPath == projDir && optsProj.ExplicitMode == HudEditorMode.BasicVisual && optsProj.AutoLinkHudName == "MiHud",
+            "Parsed --project --mode BasicVisual --autolink");
+        var cli = optsProj.BuildCliArguments();
+        Assert(cli.Contains("--project", StringComparison.Ordinal) && cli.Contains("BasicVisual", StringComparison.Ordinal),
+            "Built CLI arguments for editor process");
+
+        var optsEmpty = EditorLaunchOptions.Parse([]);
+        Assert(optsEmpty.OpenEmpty && optsEmpty.ProjectPath == null, "Default direct launch opens clean empty editor");
+
+        var optsGuides = EditorLaunchOptions.Parse(["--guides"]);
+        Assert(optsGuides.OpenGuides && !optsGuides.OpenEmpty, "Parsed --guides flag");
+
+        // 2. GitHub commits & releases parsing
+        var commitJson = "{\"sha\":\"11223344556677889900aabbccddeeff\",\"commit\":{\"message\":\"feat: split launcher\\n\\ndetails\"}}";
+        var stNew = GitHubUpdaterService.ParseCommitResponse(commitJson, "00000000000000000000000000000000", UpdateSourceMode.SourceGitBuild);
+        Assert(stNew.CheckedSuccessfully && stNew.IsUpdateAvailable && stNew.RemoteVersionLabel == "1122334",
+            "Detected available remote GitHub commit update");
+
+        var stSame = GitHubUpdaterService.ParseCommitResponse(commitJson, "11223344556677889900aabbccddeeff", UpdateSourceMode.SourceGitBuild);
+        Assert(stSame.CheckedSuccessfully && !stSame.IsUpdateAvailable,
+            "Reported up-to-date when local SHA matches remote SHA");
+
+        var relJson = "{\"tag_name\":\"v3.2.0\",\"assets\":[{\"name\":\"Tf2HudStudio-v3.2.0.zip\",\"browser_download_url\":\"https://example.com/studio.zip\"}]}";
+        var stRel = GitHubUpdaterService.ParseReleaseResponse(relJson, "3.1.0", UpdateSourceMode.ReleaseZip);
+        Assert(stRel.IsUpdateAvailable && stRel.DownloadUrl == "https://example.com/studio.zip",
+            "Parsed GitHub Release ZIP download URL");
+
+        // 3. Optional local Git init inside newly created HUD project
+        var tempDir = Path.Combine(Path.GetTempPath(), "tf2git_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var mgr = new HudProjectManager(tempDir);
+            var dest = Path.Combine(tempDir, "GitHud");
+            var (ok, _, proj) = mgr.CreateNewHudProject(root, dest, "GitHud", HudEditorMode.BasicVisual);
+            Assert(ok && proj != null, "Created HUD for Git init test");
+            if (HudProjectManager.FindGitExecutable() != null)
+            {
+                var (gitOk, _) = HudProjectManager.InitializeLocalGitRepo(dest);
+                Assert(gitOk && Directory.Exists(Path.Combine(dest, ".git")), "Initialized local Git repo inside new HUD");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                foreach (var f in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(tempDir, recursive: true);
+            }
         }
     }
 

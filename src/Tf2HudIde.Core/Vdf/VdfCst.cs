@@ -76,6 +76,18 @@ public sealed class VdfSectionNode : VdfNode
     public VdfSectionNode? FindSection(string key) =>
         Sections.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase));
 
+    public VdfSectionNode? FindSectionRecursive(string key)
+    {
+        var direct = FindSection(key);
+        if (direct != null) return direct;
+        foreach (var child in Sections)
+        {
+            var found = child.FindSectionRecursive(key);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
     public IEnumerable<VdfPropertyNode> FindProperties(string key) =>
         Properties.Where(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
 

@@ -10,7 +10,7 @@ obj/
 
 # Local machine project registry & editable HUD copies
 ide-projects.json
-projects/
+/projects/
 
 # OS files
 Thumbs.db

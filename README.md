@@ -4,6 +4,11 @@ Editor nativo de escritorio en **.NET 11 WPF** para crear, personalizar y probar
 
 ![Modo Visual Básico](Documentacion/imagenes/07-modo-basico-visual.png)
 
+## Arquitectura de 2 Programas (estilo Visual Studio 2026)
+
+1. **`Tf2HudIde.Launcher.exe` (`src/Tf2HudIde.Launcher`):** Hub principal para crear HUDs/repositorios Git, abrir proyectos recientes y **buscar/instalar actualizaciones híbridas desde GitHub** (`luisisaac0913/TF2_IDE_HUD`: `git pull` + `dotnet build` o descarga de Release `.zip`).
+2. **`Tf2HudIde.exe` (`src/Tf2HudIde.App`):** Editor directo del HUD (`--project "<ruta>" --mode ...`, `--empty` para abrir limpio sin proyecto previo, o `--guides`).
+
 ## Características principales
 
 - **Centro de Inicio estilo VS 2026 (`StartHubView`):** gestión de proyectos recientes y asistente para crear nuevos HUDs en modo **Básico (Visual)** o **Avanzado (Código)**.

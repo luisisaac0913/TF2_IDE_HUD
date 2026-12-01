@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Tf2HudIde.Launcher</AssemblyName>
+    <ApplicationIcon>..\..\TF2_IDE.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="..\..\TF2_IDE.ico" Link="Assets\TF2_IDE.ico" />
+    <Page Include="..\Tf2HudIde.App\Themes\ThemeTokens.Dark.xaml" Link="Themes\ThemeTokens.Dark.xaml" />
+    <Page Include="..\Tf2HudIde.App\Themes\ThemeTokens.Light.xaml" Link="Themes\ThemeTokens.Light.xaml" />
+    <Page Include="..\Tf2HudIde.App\Themes\VectorIcons.xaml" Link="Themes\VectorIcons.xaml" />
+    <Page Include="..\Tf2HudIde.App\Themes\DuoControls.xaml" Link="Themes\DuoControls.xaml" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Tf2HudIde.Core\Tf2HudIde.Core.csproj" />
+  </ItemGroup>
+</Project>

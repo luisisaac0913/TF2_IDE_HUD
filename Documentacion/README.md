@@ -33,15 +33,20 @@ tf2-hud-ide/
 │   ├── Tf2HudIde.Core/                    # Motor sin dependencias externas (net11.0)
 │   │   ├── Ai/                            # AiConfigStore, AiAssistantService, AiHudActionExecutor
 │   │   ├── Presets/                       # HudControlGrouping, HudLayoutPresets, HudThemePresets
+│   │   ├── Projects/                      # HudProjectManager, EditorLaunchOptions
+│   │   ├── Updates/                       # GitHubUpdaterService (git + Releases híbrido)
 │   │   ├── Vdf/                           # VdfCst, VdfParser, HudAnimationsParser
 │   │   ├── Scheme/                        # SchemeIndexer, HudGuideService, HudFontService
 │   │   ├── Layout/                        # VguiLayoutSolver (480p + pin_to_sibling + minmode + solapes)
 │   │   └── Bridge/                        # Tf2NetConClient, Tf2CustomDeployer
-│   └── Tf2HudIde.App/                     # Interfaz WPF nativa (net11.0-windows)
-│       ├── Themes/                        # Light, Dark, VectorIcons, DuoControls
+│   ├── Tf2HudIde.Launcher/                # Launcher / Hub / Actualizador GitHub (net11.0-windows)
+│   │   ├── App.xaml(.cs)                  # Arranque + --render-guide-hub
+│   │   └── LauncherWindow.xaml(.cs)       # Proyectos recientes, Wizard (+ Git), Updater GitHub
+│   └── Tf2HudIde.App/                     # Editor WPF directo (net11.0-windows)
+│       ├── Themes/                        # Light, Dark, VectorIcons, DuoControls (compartidos)
 │       ├── Controls/                      # VdfCodeEditor, WireframeCanvas, AnimTimelineControl, AiChatControl
-│       ├── App.xaml(.cs)                  # Cambio dinámico de temas
-│       └── MainWindow.xaml(.cs)           # Shell principal estilo VS Code (+ Secondary Side Bar IA)
+│       ├── App.xaml(.cs)                  # Parseo CLI (--project, --empty, --guides, --render-guide)
+│       └── MainWindow.xaml(.cs)           # Editor estilo VS Code (+ ResetWorkspaceToEmpty + botón Launcher)
 └── tests/
     └── Tf2HudIde.Tests/                   # Runner sin dependencias (28 aserciones, 312 archivos)
 ```
