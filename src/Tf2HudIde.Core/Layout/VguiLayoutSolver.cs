@@ -68,7 +68,8 @@ public sealed class VguiLayoutSolver
         string hudRoot,
         double aspectRatio = 16.0 / 9.0,
         bool minmode = false,
-        string platform = "WINDOWS")
+        string platform = "WINDOWS",
+        bool includeHidden = false)
     {
         var files = new[]
         {
@@ -133,12 +134,16 @@ public sealed class VguiLayoutSolver
                 {
                     if (!box.SectionKey.Equals("DamageAccountValue", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    combined.Add(box with { Visible = true, Enabled = true, Alpha = 255 });
+                    if (box.Alpha == 0 && !includeHidden)
+                        continue;
+                    bool visDmg = box.Alpha > 0;
+                    combined.Add(box with { Visible = visDmg, Enabled = visDmg, Alpha = box.Alpha == 0 ? 0 : 255 });
                     continue;
                 }
 
                 bool isContainer = box.Width >= vw * 0.9 && box.Height >= 440;
-                if (isContainer || !box.Visible || box.Alpha == 0) continue;
+                if (isContainer) continue;
+                if (!includeHidden && (!box.Visible || box.Alpha == 0)) continue;
 
                 var adj = isTargetFile
                     ? box with
@@ -172,7 +177,8 @@ public sealed class VguiLayoutSolver
     public static List<SolvedControlBox> FilterForBasicZone(
         IReadOnlyList<SolvedControlBox> boxes,
         string? relativeFilePath,
-        double aspectRatio = 16.0 / 9.0)
+        double aspectRatio = 16.0 / 9.0,
+        bool includeHidden = false)
     {
         var rel = (relativeFilePath ?? string.Empty).Replace('\\', '/');
         double vw = GetVirtualWidth(aspectRatio);
@@ -185,16 +191,38 @@ public sealed class VguiLayoutSolver
                 bool isCustom = box.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase);
                 if (box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (!includeHidden && !box.Visible) continue;
                     double compactW = Math.Min(box.Width, 240);
                     double compactX = box.X + box.Width - compactW;
                     killfeed.Add(box with { X = compactX, Width = compactW, Height = Math.Min(box.Height, 74) });
                 }
                 else if (isCustom)
                 {
-                    killfeed.Add(box);
+                    if (includeHidden || (box.Visible && box.Alpha > 0))
+                        killfeed.Add(box);
                 }
             }
             return killfeed;
+        }
+
+        if (rel.Equals("resource/ui/huddamageaccount.res", StringComparison.OrdinalIgnoreCase))
+        {
+            var dmg = new List<SolvedControlBox>();
+            foreach (var box in boxes)
+            {
+                bool isCustom = box.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase);
+                if (box.SectionKey.Equals("DamageAccountValue", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (box.Alpha == 0 && !includeHidden) continue;
+                    bool vis = box.Alpha > 0;
+                    dmg.Add(box with { Visible = vis, Enabled = vis, Alpha = box.Alpha == 0 ? 0 : 255 });
+                }
+                else if (isCustom && (includeHidden || (box.Visible && box.Alpha > 0)))
+                {
+                    dmg.Add(box);
+                }
+            }
+            return [.. dmg.OrderBy(b => b.ZPos)];
         }
 
         if (rel.Equals("resource/ui/huditemeffectmeter.res", StringComparison.OrdinalIgnoreCase))
@@ -205,15 +233,48 @@ public sealed class VguiLayoutSolver
                 b.SectionKey.Equals("ItemEffectMeter", StringComparison.OrdinalIgnoreCase) ||
                 b.SectionKey.Equals("ItemEffectMeterLabel", StringComparison.OrdinalIgnoreCase) ||
                 b.SectionKey.Equals("OutlineBorder", StringComparison.OrdinalIgnoreCase) ||
-                b.Visible).OrderBy(b => b.ZPos).ToList();
+                (includeHidden || (b.Visible && b.Alpha > 0))).OrderBy(b => b.ZPos).ToList();
         }
 
         if (rel.Equals("resource/ui/hudmatchstatus.res", StringComparison.OrdinalIgnoreCase))
         {
             return boxes.Where(b =>
                 b.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase) ||
-                (b.Visible && b.Alpha > 0 &&
-                 !b.SectionKey.Equals("RoundSignModel", StringComparison.OrdinalIgnoreCase))).OrderBy(b => b.ZPos).ToList();
+                (!b.SectionKey.Equals("RoundSignModel", StringComparison.OrdinalIgnoreCase) &&
+                 !b.SectionKey.Equals("FrontParticlePanel", StringComparison.OrdinalIgnoreCase) &&
+                 !b.SectionKey.Equals("HudMatchStatus", StringComparison.OrdinalIgnoreCase) &&
+                 (includeHidden || (b.Visible && b.Alpha > 0)))).OrderBy(b => b.ZPos).ToList();
+        }
+
+        if (rel.Equals("resource/ui/freezepanel_basic.res", StringComparison.OrdinalIgnoreCase))
+        {
+            // Promote movable FreezeCam children (FreezePanelBG, FreezeLabel, FreezePanelHealth, FreezeLabelKiller)
+            var freezeItems = new List<SolvedControlBox>();
+            foreach (var box in boxes)
+            {
+                if (box.SectionKey.Equals("FreezePanel", StringComparison.OrdinalIgnoreCase)) continue;
+                if (box.SectionKey.Equals("FreezePanelBase", StringComparison.OrdinalIgnoreCase) && box.Children.Count > 0)
+                {
+                    foreach (var child in box.Children)
+                    {
+                        if (includeHidden || (child.Visible && child.Alpha > 0))
+                        {
+                            freezeItems.Add(child with
+                            {
+                                X = box.X + child.X,
+                                Y = box.Y + child.Y,
+                                ParentOffsetX = box.X,
+                                ParentOffsetY = box.Y
+                            });
+                        }
+                    }
+                }
+                else if (includeHidden || (box.Visible && box.Alpha > 0))
+                {
+                    freezeItems.Add(box);
+                }
+            }
+            return [.. freezeItems.OrderBy(b => b.ZPos)];
         }
 
         var filtered = new List<SolvedControlBox>();
@@ -222,14 +283,30 @@ public sealed class VguiLayoutSolver
             bool isCustom = box.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase);
             if (!isCustom)
             {
-                bool isFullTransparentContainer = box.Width >= vw * 0.85 && box.Height >= 400 &&
-                    string.IsNullOrWhiteSpace(box.FillColorRaw) &&
-                    string.IsNullOrWhiteSpace(box.BgColorRaw) &&
-                    string.IsNullOrWhiteSpace(box.ImagePath);
-                if (isFullTransparentContainer) continue;
-                if (!box.Visible || box.Alpha == 0) continue;
+                bool hasVisualSurface = !string.IsNullOrWhiteSpace(box.FillColorRaw) ||
+                                        !string.IsNullOrWhiteSpace(box.BgColorRaw) ||
+                                        !string.IsNullOrWhiteSpace(box.ImagePath) ||
+                                        !string.IsNullOrWhiteSpace(box.LabelText);
+                bool isLargeTransparentWrapper =
+                    ((box.Width >= vw * 0.85 && box.Height >= 400) ||
+                     (box.Width >= 480 && box.Height >= 340 && box.ZPos >= 1000) ||
+                     box.SectionKey.Equals("scores", StringComparison.OrdinalIgnoreCase) ||
+                     box.SectionKey.Equals("classmenu", StringComparison.OrdinalIgnoreCase) ||
+                     box.SectionKey.Equals("LocalPlayerStatsPanel", StringComparison.OrdinalIgnoreCase)) &&
+                    !hasVisualSurface;
+                if (isLargeTransparentWrapper)
+                {
+                    // Still promote direct visible child labels/panels of LocalPlayerStatsPanel
+                    if (box.SectionKey.Equals("LocalPlayerStatsPanel", StringComparison.OrdinalIgnoreCase))
+                    {
+                        foreach (var ch in box.Children.Where(c => includeHidden || (c.Visible && c.Alpha > 0)))
+                            filtered.Add(ch with { X = box.X + ch.X, Y = box.Y + ch.Y, ParentOffsetX = box.X, ParentOffsetY = box.Y });
+                    }
+                    continue;
+                }
+                if (!includeHidden && (!box.Visible || box.Alpha == 0)) continue;
                 if (box.SectionKey.Equals("icon_generator", StringComparison.OrdinalIgnoreCase)) continue;
-                if (box.X < -200 || box.Y < -200 || box.X > vw + 200 || box.Y > VirtualHeight + 200) continue;
+                if (!includeHidden && (box.X < -200 || box.Y < -200 || box.X > vw + 200 || box.Y > VirtualHeight + 200)) continue;
                 if (box.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
                     box.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
                     box.SectionKey.Equals("Crosshair2", StringComparison.OrdinalIgnoreCase) ||
@@ -339,6 +416,26 @@ public sealed class VguiLayoutSolver
         return (merged, inherited);
     }
 
+    public static VdfSectionNode? MaterializeSectionFromBase(string hudRoot, VdfDocument doc, string sectionKey)
+    {
+        if (doc.PrimarySection == null || string.IsNullOrEmpty(hudRoot)) return null;
+        var existing = doc.PrimarySection.FindSectionRecursive(sectionKey);
+        if (existing != null) return existing;
+
+        var (merged, _) = ResolveMergedRoot(hudRoot, doc);
+        var mergedSec = merged.FindSectionRecursive(sectionKey);
+        if (mergedSec == null) return null;
+
+        var cloned = CloneSectionShallow(mergedSec);
+        cloned.Parent = doc.PrimarySection;
+        cloned.LeadingTrivia = "\r\n\r\n\t";
+        cloned.BeforeOpenBraceTrivia = "\r\n\t";
+        cloned.ClosingLeadingTrivia = "\r\n\t";
+        cloned.KeyRaw = $"\"{cloned.Key}\"";
+        doc.PrimarySection.Children.Add(cloned);
+        return cloned;
+    }
+
     private static void CollectBaseChain(
         string hudRoot,
         VdfDocument doc,
@@ -416,6 +513,8 @@ public sealed class VguiLayoutSolver
         foreach (var sec in parentSection.Sections)
         {
             if (IsVguiConditionalOrMetaSection(sec.Key))
+                continue;
+            if (!string.IsNullOrWhiteSpace(sec.Condition) && !VdfSectionNode.MatchesCondition(sec.Condition, platform))
                 continue;
 
             var fieldName = sec.GetValue("fieldName", minmode, platform) ?? sec.Key;

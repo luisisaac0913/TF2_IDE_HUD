@@ -132,6 +132,7 @@ public partial class MainWindow : Window
         Wireframe.BoxGeometryCommitted += Wireframe_BoxGeometryCommitted;
         Wireframe.MultiBoxesMoved += Wireframe_MultiBoxesMoved;
         Wireframe.ComponentDropped += Wireframe_ComponentDropped;
+        Wireframe.SizeChanged += (_, _) => UpdateCanvasFloatingBar();
         Wireframe.ZoomChanged += (_, z) =>
         {
             ZoomResetBtn.Content = $"Zoom: {(int)Math.Round(z * 100)}%";
@@ -336,6 +337,8 @@ public partial class MainWindow : Window
         }
         ModelStudio3DView.Visibility = Visibility.Collapsed;
 
+        bool kfHealed = HudUnifiedBlocksService.RepairOffscreenKillfeedIfBroken(rootPath, _aspectRatio);
+
         RefreshSchemeAndFiles();
         Wireframe.LoadProjectAssets(_activeProjectRoot);
         _animWindow?.ReloadDocument();
@@ -354,6 +357,8 @@ public partial class MainWindow : Window
         }
 
         ApplyEditorMode(mode, persist: false);
+        if (kfHealed)
+            ShowToast("Killfeed reparado automáticamente (estaba fuera de pantalla en TF2)", ToastKind.Warning);
     }
 
     private void ApplyEditorMode(HudEditorMode mode, bool persist = true)
@@ -796,13 +801,14 @@ public partial class MainWindow : Window
 
         if (_isCompositeHudView && !string.IsNullOrEmpty(_activeProjectRoot))
         {
-            var rawComposite = VguiLayoutSolver.SolveCompositeHud(_activeProjectRoot, _aspectRatio, _minmode);
+            var rawComposite = VguiLayoutSolver.SolveCompositeHud(_activeProjectRoot, _aspectRatio, _minmode, includeHidden: Wireframe.ShowHidden);
             var compositeBoxes = _editorMode == HudEditorMode.BasicVisual
                 ? HudUnifiedBlocksService.FilterUnifiedBasicBlocks(rawComposite, _aspectRatio)
                 : rawComposite;
             Wireframe.SetScene(compositeBoxes, _schemeIndex, _aspectRatio);
             DiagnosticsList.ItemsSource = null;
             AiChatPanel.RefreshContextBadge();
+            if (LayersPopup.IsOpen) RebuildLayersList();
             UpdateCanvasFloatingBar();
             return;
         }
@@ -811,10 +817,11 @@ public partial class MainWindow : Window
         var rawBoxes = VguiLayoutSolver.SolveDocument(_activeProjectRoot, _activeVdfDoc, _aspectRatio, _minmode);
         var boxes = _editorMode == HudEditorMode.BasicVisual
             ? HudUnifiedBlocksService.FilterUnifiedBasicBlocks(
-                VguiLayoutSolver.FilterForBasicZone(rawBoxes, _activeRelativePath, _aspectRatio),
+                VguiLayoutSolver.FilterForBasicZone(rawBoxes, _activeRelativePath, _aspectRatio, includeHidden: Wireframe.ShowHidden),
                 _aspectRatio)
             : rawBoxes;
         Wireframe.SetScene(boxes, _schemeIndex, _aspectRatio);
+        if (LayersPopup.IsOpen) RebuildLayersList();
         UpdateCanvasFloatingBar();
         AiChatPanel.RefreshContextBadge();
 
@@ -1036,8 +1043,8 @@ public partial class MainWindow : Window
             ? $"{_multiSelectedBoxes.Count} elem."
             : HudControlGrouping.GetFriendlyName(_multiSelectedBoxes[0].SectionKey, _multiSelectedBoxes[0].FieldName);
 
-        if (FloatingBarTitle.Text.Length > 20)
-            FloatingBarTitle.Text = FloatingBarTitle.Text[..19] + "…";
+        if (FloatingBarTitle.Text.Length > 18)
+            FloatingBarTitle.Text = FloatingBarTitle.Text[..17] + "…";
 
         var colorSample = !string.IsNullOrWhiteSpace(_multiSelectedBoxes[0].FgColorRaw)
             ? _multiSelectedBoxes[0].FgColorRaw
@@ -1047,25 +1054,29 @@ public partial class MainWindow : Window
         FloatingDupBtn.Visibility = inter.CanDuplicate ? Visibility.Visible : Visibility.Collapsed;
         FloatingDelBtn.Visibility = inter.CanDeleteCustom ? Visibility.Visible : Visibility.Collapsed;
 
-        double barWidth = Math.Max(230, CanvasFloatingBar.ActualWidth > 0 ? CanvasFloatingBar.ActualWidth : 280);
-        double barHeight = Math.Max(34, CanvasFloatingBar.ActualHeight > 0 ? CanvasFloatingBar.ActualHeight : 36);
-        double left = Math.Clamp(bounds.X + (bounds.Width - barWidth) / 2.0, 8, Math.Max(8, Wireframe.ActualWidth - barWidth - 8));
+        CanvasFloatingBar.Visibility = Visibility.Visible;
+        CanvasFloatingBar.Margin = new Thickness(0);
+        CanvasFloatingBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double barWidth = Math.Max(180, CanvasFloatingBar.DesiredSize.Width);
+        double barHeight = Math.Max(32, CanvasFloatingBar.DesiredSize.Height);
+        double maxLeft = Math.Max(6, Wireframe.ActualWidth - barWidth - 8);
+        double left = Math.Clamp(bounds.X + (bounds.Width - barWidth) / 2.0, 6, maxLeft);
         double top = bounds.Y - barHeight - 8;
         if (top < 6)
             top = Math.Min(Math.Max(6, Wireframe.ActualHeight - barHeight - 8), bounds.Bottom + 8);
 
         CanvasFloatingBar.Margin = new Thickness(left, top, 0, 0);
-        CanvasFloatingBar.Visibility = Visibility.Visible;
     }
 
     private void Wireframe_BoxGeometryCommitted(object? sender, (SolvedControlBox Box, double NewX, double NewY, double NewW, double NewH) e)
     {
         EnsureActiveDocForBox(e.Box);
         if (_activeVdfDoc?.PrimarySection == null) return;
-        var sec = _activeVdfDoc.PrimarySection.FindSectionRecursive(e.Box.SectionKey);
+        var sec = _activeVdfDoc.PrimarySection.FindSectionRecursive(e.Box.SectionKey)
+                  ?? VguiLayoutSolver.MaterializeSectionFromBase(_activeProjectRoot, _activeVdfDoc, e.Box.SectionKey);
         if (sec == null)
         {
-            ShowToast("Elemento heredado de #base: no se pudo editar aquí", ToastKind.Warning);
+            ShowToast("No se encontró la definición VDF de este control", ToastKind.Warning);
             RefreshWireframeAndDiagnostics();
             return;
         }
@@ -1088,15 +1099,34 @@ public partial class MainWindow : Window
             string wKey = _minmode && sec.FindProperties("wide_minmode").Any() ? "wide_minmode" : "wide";
             string hKey = _minmode && sec.FindProperties("tall_minmode").Any() ? "tall_minmode" : "tall";
 
+            double parentW = vw;
+            double parentH = vh;
+            if (sec.Parent != null && sec.Parent != _activeVdfDoc.PrimarySection)
+            {
+                parentW = VguiLayoutSolver.ResolveAxisSize(sec.Parent.GetValue("wide", _minmode), vw, vw);
+                parentH = VguiLayoutSolver.ResolveAxisSize(sec.Parent.GetValue("tall", _minmode), vh, vh);
+            }
+
             var oldXProp = sec.GetProperty(xKey);
             var oldYProp = sec.GetProperty(yKey);
             var oldWProp = sec.GetProperty(wKey);
             var oldHProp = sec.GetProperty(hKey);
 
-            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldXProp?.Value, e.NewX - e.Box.ParentOffsetX, vw, e.NewW), oldXProp?.Condition);
-            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldYProp?.Value, e.NewY - e.Box.ParentOffsetY, vh, e.NewH), oldYProp?.Condition);
-            sec.SetOrAddProperty(wKey, ((int)Math.Round(e.NewW)).ToString(CultureInfo.InvariantCulture), oldWProp?.Condition);
-            sec.SetOrAddProperty(hKey, ((int)Math.Round(e.NewH)).ToString(CultureInfo.InvariantCulture), oldHProp?.Condition);
+            bool isKf = e.Box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase);
+            if (!isKf)
+            {
+                sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldXProp?.Value, e.NewX - e.Box.ParentOffsetX, parentW, e.NewW), oldXProp?.Condition);
+                sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldYProp?.Value, e.NewY - e.Box.ParentOffsetY, parentH, e.NewH), oldYProp?.Condition);
+                sec.SetOrAddProperty(wKey, ((int)Math.Round(e.NewW)).ToString(CultureInfo.InvariantCulture), oldWProp?.Condition);
+                sec.SetOrAddProperty(hKey, ((int)Math.Round(e.NewH)).ToString(CultureInfo.InvariantCulture), oldHProp?.Condition);
+            }
+            else
+            {
+                double oldW = VguiLayoutSolver.ResolveAxisSize(oldWProp?.Value, parentW, 628);
+                double oldH = VguiLayoutSolver.ResolveAxisSize(oldHProp?.Value, parentH, 468);
+                sec.SetOrAddProperty(wKey, ((int)Math.Clamp(Math.Round(oldW + (e.NewW - e.Box.Width)), 220, 720)).ToString(CultureInfo.InvariantCulture), oldWProp?.Condition);
+                sec.SetOrAddProperty(hKey, ((int)Math.Clamp(Math.Round(oldH + (e.NewH - e.Box.Height)), 40, 480)).ToString(CultureInfo.InvariantCulture), oldHProp?.Condition);
+            }
         }
 
         var updated = _activeVdfDoc.ToText();
@@ -2271,16 +2301,123 @@ public partial class MainWindow : Window
     private void CloseCanvasPopups()
     {
         ScenePopoverBtn.IsChecked = false;
+        LayersPopoverBtn.IsChecked = false;
+    }
+
+    private void ShowHiddenToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = ShowHiddenToggle.IsChecked == true;
+        MenuShowHidden.IsChecked = show;
+        Wireframe.ShowHidden = show;
+        RefreshWireframeAndDiagnostics();
+    }
+
+    private void LayersPopoverBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (LayersPopoverBtn.IsChecked == true)
+        {
+            ScenePopoverBtn.IsChecked = false;
+            RebuildLayersList();
+        }
+    }
+
+    private void RebuildLayersList()
+    {
+        LayersListHost.Children.Clear();
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+
+        IReadOnlyList<SolvedControlBox> pool;
+        if (_isCompositeHudView)
+        {
+            var raw = VguiLayoutSolver.SolveCompositeHud(_activeProjectRoot, _aspectRatio, _minmode, includeHidden: true);
+            pool = _editorMode == HudEditorMode.BasicVisual
+                ? HudUnifiedBlocksService.FilterUnifiedBasicBlocks(raw, _aspectRatio)
+                : raw;
+        }
+        else if (_activeVdfDoc != null)
+        {
+            var raw = VguiLayoutSolver.SolveDocument(_activeProjectRoot, _activeVdfDoc, _aspectRatio, _minmode);
+            pool = _editorMode == HudEditorMode.BasicVisual
+                ? HudUnifiedBlocksService.FilterUnifiedBasicBlocks(
+                    VguiLayoutSolver.FilterForBasicZone(raw, _activeRelativePath, _aspectRatio, includeHidden: true),
+                    _aspectRatio)
+                : raw;
+        }
+        else
+        {
+            return;
+        }
+
+        var btnSec = TryFindResource("DuoSecondaryButton") as Style;
+        var muted = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray;
+        foreach (var item in pool.OrderByDescending(b => b.Visible).ThenBy(b => b.SectionKey))
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            var captured = item;
+
+            var visBtn = new Button
+            {
+                Style = btnSec,
+                Content = captured.Visible ? "Ocultar" : "Mostrar",
+                FontSize = 10,
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            DockPanel.SetDock(visBtn, Dock.Right);
+            visBtn.Click += (_, _) =>
+            {
+                var path = captured.SourceFilePath ?? _activeFilePath;
+                if (!string.IsNullOrEmpty(path))
+                {
+                    bool nextVis = !captured.Visible;
+                    HudUnifiedBlocksService.ApplyUnifiedVisibility(path, captured.SectionKey, nextVis, _minmode);
+                    FinishCustomElementMutation(path, captured.SectionKey,
+                        nextVis ? $"Mostrando '{HudControlGrouping.GetFriendlyName(captured.SectionKey, captured.FieldName)}'" : $"Ocultado '{HudControlGrouping.GetFriendlyName(captured.SectionKey, captured.FieldName)}'",
+                        selectCreated: nextVis);
+                    RebuildLayersList();
+                }
+            };
+            row.Children.Add(visBtn);
+
+            var selectBtn = new Button
+            {
+                Style = btnSec,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(7, 3, 7, 3),
+                FontSize = 11,
+                Opacity = captured.Visible ? 1.0 : 0.65,
+                Content = captured.Visible
+                    ? HudControlGrouping.GetFriendlyName(captured.SectionKey, captured.FieldName)
+                    : $"{HudControlGrouping.GetFriendlyName(captured.SectionKey, captured.FieldName)} (Oculto)"
+            };
+            selectBtn.Click += (_, _) =>
+            {
+                if (!captured.Visible && !Wireframe.ShowHidden)
+                {
+                    ShowHiddenToggle.IsChecked = true;
+                    MenuShowHidden.IsChecked = true;
+                    Wireframe.ShowHidden = true;
+                    RefreshWireframeAndDiagnostics();
+                }
+                Wireframe.SelectedKey = captured.SectionKey;
+                Wireframe_BoxSelected(this, captured);
+            };
+            row.Children.Add(selectBtn);
+            LayersListHost.Children.Add(row);
+        }
+
+        if (pool.Count == 0)
+            LayersListHost.Children.Add(new TextBlock { Text = "No hay elementos en esta vista.", FontSize = 11, Foreground = muted });
     }
 
     private void MainWindow_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (ScenePopoverBtn.IsChecked != true) return;
+        if (ScenePopoverBtn.IsChecked != true && LayersPopoverBtn.IsChecked != true) return;
         if (e.OriginalSource is not DependencyObject d) return;
 
-        // Clicks inside a Popup (ScenePopup/ComboBox/ColorPicker) live in another PresentationSource
+        // Clicks inside a Popup (ScenePopup/LayersPopup/ComboBox/ColorPicker) live in another PresentationSource
         if (PresentationSource.FromDependencyObject(d) != PresentationSource.FromVisual(this)) return;
-        if (IsVisualDescendant(d, ScenePopoverBtn)) return;
+        if (IsVisualDescendant(d, ScenePopoverBtn) || IsVisualDescendant(d, LayersPopoverBtn)) return;
 
         CloseCanvasPopups();
     }
@@ -2567,6 +2704,8 @@ public partial class MainWindow : Window
         if (_selectedBox == null) return;
         EnsureActiveDocForBox(_selectedBox);
         if (_activeVdfDoc?.PrimarySection == null) return;
+        if (_activeVdfDoc.PrimarySection.FindSectionRecursive(_selectedBox.SectionKey) == null)
+            VguiLayoutSolver.MaterializeSectionFromBase(_activeProjectRoot, _activeVdfDoc, _selectedBox.SectionKey);
 
         double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
         double vh = VguiLayoutSolver.VirtualHeight;
@@ -2594,7 +2733,9 @@ public partial class MainWindow : Window
         UpdateUndoRedoButtons();
         PersistActiveFile($"Alineado ({HudControlGrouping.GetFriendlyName(_selectedBox.SectionKey, _selectedBox.FieldName)})", notifyTf2: true);
         RefreshWireframeAndDiagnostics();
-        Wireframe_BoxSelected(this, _selectedBox with { X = targetX, Y = targetY });
+        var refreshed = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey.Equals(_selectedBox.SectionKey, StringComparison.OrdinalIgnoreCase))
+                        ?? (_selectedBox with { X = targetX, Y = targetY });
+        Wireframe_BoxSelected(this, refreshed);
     }
 
     private void ApplyColorPickerSelection(bool isFg, string val)
@@ -2734,6 +2875,11 @@ public partial class MainWindow : Window
                 _activeVdfDoc = VdfParser.Parse(fresh, _activeFilePath);
                 _undoStack.PushSnapshot(_activeFilePath, fresh);
             }
+            _multiSelectedBoxes = _multiSelectedBoxes.Select(b => b with { Visible = visible, Alpha = visible ? 255 : b.Alpha }).ToList();
+            if (_selectedBox != null) _selectedBox = _selectedBox with { Visible = visible };
+            InspBasicVisible.IsChecked = visible;
+            InspVisible.IsChecked = visible;
+            FloatingVisibleBtn.Content = visible ? "Ocultar" : "Mostrar";
             UpdateUndoRedoButtons();
             RefreshSchemeAndFiles();
             RefreshWireframeAndDiagnostics();
@@ -2746,9 +2892,27 @@ public partial class MainWindow : Window
         EnsureActiveDocForBox(_selectedBox);
         if (!string.IsNullOrEmpty(_activeFilePath))
         {
+            if (_activeVdfDoc?.PrimarySection != null &&
+                _activeVdfDoc.PrimarySection.FindSectionRecursive(_selectedBox.SectionKey) == null)
+            {
+                if (VguiLayoutSolver.MaterializeSectionFromBase(_activeProjectRoot, _activeVdfDoc, _selectedBox.SectionKey) != null)
+                    File.WriteAllText(_activeFilePath, _activeVdfDoc.ToText());
+            }
+
             HudUnifiedBlocksService.ApplyUnifiedVisibility(_activeFilePath, _selectedBox.SectionKey, visible, _minmode);
+            _selectedBox = _selectedBox with { Visible = visible };
+            _multiSelectedBoxes = [_selectedBox];
             FinishCustomElementMutation(_activeFilePath, _selectedBox.SectionKey,
-                visible ? "Elemento mostrado en pantalla" : "Elemento ocultado en pantalla", selectCreated: true);
+                visible
+                    ? "Elemento visible en pantalla"
+                    : (Wireframe.ShowHidden
+                        ? "Elemento ocultado (mostrando fantasma en lienzo)"
+                        : "Elemento ocultado (usa 'Ocultos' o 'Elementos' para restaurarlo)"),
+                selectCreated: true);
+
+            InspBasicVisible.IsChecked = visible;
+            InspVisible.IsChecked = visible;
+            FloatingVisibleBtn.Content = visible ? "Ocultar" : "Mostrar";
         }
     }
 
@@ -3097,7 +3261,7 @@ public partial class MainWindow : Window
         if (selectCreated && !string.IsNullOrEmpty(selectKey))
         {
             var pool = _isCompositeHudView
-                ? VguiLayoutSolver.SolveCompositeHud(_activeProjectRoot, _aspectRatio, _minmode)
+                ? VguiLayoutSolver.SolveCompositeHud(_activeProjectRoot, _aspectRatio, _minmode, includeHidden: true)
                 : VguiLayoutSolver.SolveDocument(_activeProjectRoot, VdfParser.Parse(fresh, targetPath), _aspectRatio, _minmode);
             var createdBox = pool.FirstOrDefault(b => b.SectionKey.Equals(selectKey, StringComparison.OrdinalIgnoreCase));
             if (createdBox != null)
@@ -3189,8 +3353,13 @@ public partial class MainWindow : Window
         RefreshWireframeAndDiagnostics();
     }
 
-    private void MenuToggleHidden_Click(object sender, RoutedEventArgs e) =>
-        Wireframe.ShowHidden = MenuShowHidden.IsChecked;
+    private void MenuToggleHidden_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = MenuShowHidden.IsChecked;
+        ShowHiddenToggle.IsChecked = show;
+        Wireframe.ShowHidden = show;
+        RefreshWireframeAndDiagnostics();
+    }
 
     private void MenuToggleMock_Click(object sender, RoutedEventArgs e) =>
         Wireframe.MockInGame = MenuMockInGame.IsChecked;

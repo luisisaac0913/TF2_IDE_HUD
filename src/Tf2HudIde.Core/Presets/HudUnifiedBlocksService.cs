@@ -101,21 +101,38 @@ public static class HudUnifiedBlocksService
         HudThemePresets.ApplyColorTokens(projectRoot, map);
     }
 
-    public static void ApplyUnifiedVisibility(string filePath, string sectionKey, bool visible, bool minmode = false)
+    public static bool ApplyUnifiedVisibility(string filePath, string sectionKey, bool visible, bool minmode = false)
     {
-        if (!File.Exists(filePath)) return;
+        if (!File.Exists(filePath)) return false;
         var doc = VdfParser.ParseFile(filePath);
         var root = doc.PrimarySection;
-        if (root == null) return;
+        if (root == null) return false;
 
         string visVal = visible ? "1" : "0";
+        bool updated = false;
         foreach (var k in HudControlGrouping.FindLinkedGroupKeys(root, sectionKey))
         {
             var sec = root.FindSectionRecursive(k);
-            sec?.SetOrAddProperty(minmode ? "visible_minmode" : "visible", visVal);
+            if (sec == null) continue;
+            updated = true;
+
+            if (minmode || sec.FindProperties("visible_minmode").Any())
+                sec.SetOrAddProperty("visible_minmode", visVal);
+            sec.SetOrAddProperty("visible", visVal);
+            if (sec.FindProperties("enabled").Any() || visible)
+                sec.SetOrAddProperty("enabled", visVal);
+
+            // DamageAccountValue is invisible in base ToonHUD (TF2 toggles it on damage), so Alpha marks user visibility
+            if (k.Equals("DamageAccountValue", StringComparison.OrdinalIgnoreCase) ||
+                (visible && string.Equals(sec.GetValue("Alpha"), "0", StringComparison.Ordinal)))
+            {
+                sec.SetOrAddProperty("Alpha", visible ? "255" : "0");
+            }
         }
 
-        File.WriteAllText(filePath, doc.ToText());
+        if (updated)
+            File.WriteAllText(filePath, doc.ToText());
+        return updated;
     }
 
     public static string NormalizeRgbaOrFallback(string? raw, string fallback = "255 255 255 255")
@@ -123,5 +140,31 @@ public static class HudUnifiedBlocksService
         if (!string.IsNullOrWhiteSpace(raw) && SchemeIndexer.TryParseRgba(raw, out byte r, out byte g, out byte b, out byte a))
             return string.Create(CultureInfo.InvariantCulture, $"{r} {g} {b} {a}");
         return fallback;
+    }
+
+    public static bool RepairOffscreenKillfeedIfBroken(string hudRoot, double aspectRatio = 16.0 / 9.0)
+    {
+        var layoutPath = Path.Combine(hudRoot, "scripts", "hudlayout.res");
+        if (!File.Exists(layoutPath)) return false;
+
+        var doc = VdfParser.ParseFile(layoutPath);
+        var kf = doc.PrimarySection?.FindSectionRecursive("HudDeathNotice");
+        if (kf == null) return false;
+
+        double vw = VguiLayoutSolver.GetVirtualWidth(aspectRatio);
+        double w = VguiLayoutSolver.ResolveAxisSize(kf.GetValue("wide"), vw, 628);
+        double x = VguiLayoutSolver.ResolveAxisPos(kf.GetValue("xpos"), vw, w, vw - 640);
+        double y = VguiLayoutSolver.ResolveAxisPos(kf.GetValue("ypos"), VguiLayoutSolver.VirtualHeight, 468, 12);
+
+        if (x + w < 40 || x > vw - 40 || y < -20 || y > VguiLayoutSolver.VirtualHeight - 20)
+        {
+            var xp = kf.GetProperty("xpos");
+            var yp = kf.GetProperty("ypos");
+            kf.SetOrAddProperty("xpos", "r640", xp?.Condition);
+            kf.SetOrAddProperty("ypos", "12", yp?.Condition);
+            File.WriteAllText(layoutPath, doc.ToText());
+            return true;
+        }
+        return false;
     }
 }

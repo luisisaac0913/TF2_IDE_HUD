@@ -760,7 +760,8 @@ public sealed class WireframeCanvas : FrameworkElement
                 {
                     DrawMockText(dc, box, rect, textPrimary);
                 }
-                else if (!skipDuplicateCompanionText && !(_mockInGame && (_pureInGamePreview || drewVtf)) && !isProgressBar && !isSubImageOnly)
+                else if (!skipDuplicateCompanionText && !(_mockInGame && (_pureInGamePreview || drewVtf)) && !isProgressBar && !isSubImageOnly &&
+                         (!_mockInGame || !string.IsNullOrWhiteSpace(box.LabelText) || !HudCustomElementsService.IsCustomElementKey(box.SectionKey)))
                 {
                     string title = _friendlyLabels
                         ? HudControlGrouping.GetFriendlyName(box.SectionKey, box.FieldName)
@@ -1701,30 +1702,50 @@ public sealed class WireframeCanvas : FrameworkElement
 
     private void UpdateTempGeometry(string key, double x, double y, double w, double h, string? sourceFile = null)
     {
-        for (int i = 0; i < _boxes.Count; i++)
-        {
-            if (string.Equals(_boxes[i].SectionKey, key, StringComparison.OrdinalIgnoreCase) &&
-                (sourceFile == null || string.Equals(_boxes[i].SourceFilePath ?? string.Empty, sourceFile, StringComparison.OrdinalIgnoreCase)))
-            {
-                _boxes[i] = _boxes[i] with { X = x, Y = y, Width = w, Height = h };
-                InvalidateVisual();
-                return;
-            }
-        }
+        if (UpdateBoxRecursive(_boxes, key, 0, 0, x, y, w, h, updateSize: true, sourceFile))
+            InvalidateVisual();
     }
 
     private void UpdateTempPositionOnly(string key, double x, double y, string? sourceFile)
     {
-        for (int i = 0; i < _boxes.Count; i++)
+        if (UpdateBoxRecursive(_boxes, key, 0, 0, x, y, 0, 0, updateSize: false, sourceFile))
+            InvalidateVisual();
+    }
+
+    private static bool UpdateBoxRecursive(
+        List<SolvedControlBox> list,
+        string key,
+        double parentX,
+        double parentY,
+        double x,
+        double y,
+        double w,
+        double h,
+        bool updateSize,
+        string? sourceFile)
+    {
+        for (int i = 0; i < list.Count; i++)
         {
-            if (string.Equals(_boxes[i].SectionKey, key, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(_boxes[i].SourceFilePath ?? string.Empty, sourceFile ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            var b = list[i];
+            if (string.Equals(b.SectionKey, key, StringComparison.OrdinalIgnoreCase) &&
+                (sourceFile == null || string.Equals(b.SourceFilePath ?? string.Empty, sourceFile, StringComparison.OrdinalIgnoreCase)))
             {
-                _boxes[i] = _boxes[i] with { X = x, Y = y };
-                InvalidateVisual();
-                return;
+                list[i] = updateSize
+                    ? b with { X = x - parentX, Y = y - parentY, Width = w, Height = h }
+                    : b with { X = x - parentX, Y = y - parentY };
+                return true;
+            }
+            if (b.Children.Count > 0)
+            {
+                var mutableKids = b.Children.ToList();
+                if (UpdateBoxRecursive(mutableKids, key, parentX + b.X, parentY + b.Y, x, y, w, h, updateSize, sourceFile))
+                {
+                    list[i] = b with { Children = mutableKids };
+                    return true;
+                }
             }
         }
+        return false;
     }
 
     private static bool IsSiblingLinkedInGroup(string primaryKey, string candidateKey)
@@ -1750,17 +1771,44 @@ public sealed class WireframeCanvas : FrameworkElement
         double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
         SolvedControlBox? fallbackContainer = null;
         SolvedControlBox? fallbackShadow = null;
+        return HitTestRecursive(_boxes, 0, 0, pt, vw, ref fallbackContainer, ref fallbackShadow, out onResizeHandle)
+               ?? fallbackShadow
+               ?? fallbackContainer;
+    }
 
-        for (int i = _boxes.Count - 1; i >= 0; i--)
+    private SolvedControlBox? HitTestRecursive(
+        IReadOnlyList<SolvedControlBox> list,
+        double parentX,
+        double parentY,
+        Point pt,
+        double vw,
+        ref SolvedControlBox? fallbackContainer,
+        ref SolvedControlBox? fallbackShadow,
+        out bool onResizeHandle)
+    {
+        onResizeHandle = false;
+        for (int i = list.Count - 1; i >= 0; i--)
         {
-            var b = _boxes[i];
-            bool isOffscreen = b.X < -500 || b.Y < -500 || b.X > 2000 || b.Y > 1500;
+            var b = list[i];
+            double absX = parentX + b.X;
+            double absY = parentY + b.Y;
+            bool isOffscreen = absX < -500 || absY < -500 || absX > 2000 || absY > 1500;
             if (!_showHidden && (!b.Visible || b.Alpha == 0 || isOffscreen))
                 continue;
 
+            if (b.Children.Count > 0)
+            {
+                var childHit = HitTestRecursive(b.Children, absX, absY, pt, vw, ref fallbackContainer, ref fallbackShadow, out bool childResize);
+                if (childHit != null)
+                {
+                    onResizeHandle = childResize;
+                    return childHit;
+                }
+            }
+
             var rect = new Rect(
-                _viewportRect.X + b.X * _scale,
-                _viewportRect.Y + b.Y * _scale,
+                _viewportRect.X + absX * _scale,
+                _viewportRect.Y + absY * _scale,
                 Math.Max(8, b.Width * _scale),
                 Math.Max(8, b.Height * _scale));
 
@@ -1770,30 +1818,37 @@ public sealed class WireframeCanvas : FrameworkElement
                 if (handle.Contains(pt))
                 {
                     onResizeHandle = true;
-                    return b;
+                    return b with { X = absX, Y = absY, ParentOffsetX = parentX, ParentOffsetY = parentY };
                 }
             }
 
             if (rect.Contains(pt))
             {
-                if (b.Width >= vw * 0.92 && b.Height >= 440)
-                    fallbackContainer ??= b;
+                var resolvedBox = (parentX != 0 || parentY != 0)
+                    ? b with { X = absX, Y = absY, ParentOffsetX = parentX, ParentOffsetY = parentY }
+                    : b;
+                bool isContainerWrapper = (b.Width >= vw * 0.92 && b.Height >= 440) ||
+                                          (b.Children.Count > 0 && b.Width >= 260 && b.Height >= 200 &&
+                                           string.IsNullOrWhiteSpace(b.LabelText) && string.IsNullOrWhiteSpace(b.ImagePath));
+                if (isContainerWrapper)
+                    fallbackContainer ??= resolvedBox;
                 else if (_groupShadows && HudControlGrouping.IsShadowOrBgKey(b.SectionKey))
-                    fallbackShadow ??= b;
+                    fallbackShadow ??= resolvedBox;
                 else
-                    return b;
+                    return resolvedBox;
             }
         }
 
-        if (fallbackShadow != null)
+        if (parentX == 0 && parentY == 0 && fallbackShadow != null)
         {
+            var shadowHit = fallbackShadow;
             var primary = _boxes.FirstOrDefault(other =>
-                string.Equals(other.SourceFilePath ?? string.Empty, fallbackShadow.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase) &&
-                IsSiblingLinkedInGroup(other.SectionKey, fallbackShadow.SectionKey));
-            return primary ?? fallbackShadow;
+                string.Equals(other.SourceFilePath ?? string.Empty, shadowHit.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase) &&
+                IsSiblingLinkedInGroup(other.SectionKey, shadowHit.SectionKey));
+            fallbackShadow = primary ?? fallbackShadow;
         }
 
-        return fallbackContainer;
+        return null;
     }
 
     private static void FlattenLookup(IReadOnlyList<SolvedControlBox> boxes, Dictionary<string, SolvedControlBox> map)

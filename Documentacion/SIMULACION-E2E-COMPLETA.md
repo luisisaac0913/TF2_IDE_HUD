@@ -1,14 +1,14 @@
 ﻿# Simulación E2E Completa — IDE (`Tf2HudIde.exe`)
 
-- Total de bloques/acciones verificadas: **18** · Aprobadas: **18** · Fallidas: **0**
+- Total de bloques/acciones verificadas: **19** · Aprobadas: **19** · Fallidas: **0**
 
 | Categoría | Acción simulada | Estado | Resultado observado |
 | :--- | :--- | :---: | :--- |
 | StartHub | StartHub.ShowWizard + ThemeSync | OK | StartHub visible en modo Wizard |
-| Proyecto | Crear nuevo HUD desde plantilla + Git local | OK | HUD 'SimE2EHud' creado en 'C:\Users\luisi\AppData\Local\Temp\tf2ide_e2e_daabc5c3\SimE2EHud'.; git=True |
+| Proyecto | Crear nuevo HUD desde plantilla + Git local | OK | HUD 'SimE2EHud' creado en 'C:\Users\luisi\AppData\Local\Temp\tf2ide_e2e_f1247237\SimE2EHud'.; git=True |
 | Proyecto | LoadProject (BasicVisual) | OK | Titulo='Todo el HUD (Vista Completa)', Boxes=27 |
 | Proyecto | CloseProjectBtn -> ResetWorkspaceToEmpty -> Reabrir | OK | Reabierto 'SimE2EHud' |
-| Modo Básico | VISTA: recorrer 9 píldoras + filtro limpio Killfeed | OK | Salud:34, Munición:1, Über:16, Daño:1, Killfeed:1, TargetID:5, Scoreboard:24, Menú:41, Match HUD:4, Medidores:12, FreezeCam:2, Selección de Clase:34, Todo el HUD:27 |
+| Modo Básico | VISTA: recorrer 9 píldoras + filtro limpio Killfeed | OK | Salud:34, Munición:1, Über:16, Daño:1, Killfeed:1, TargetID:5, Scoreboard:53, Menú:41, Match HUD:3, Medidores:12, FreezeCam:6, Selección de Clase:34, Todo el HUD:27 |
 | Lienzo | Escena ▾ (Estados, RED/BLU, +Mira Centro, Fondos VPK, Listo) | OK | Scene='Escena: Normal · RED · Cuadrícula' |
 | Herramientas | Simulador de Animaciones (Ventana Aparte + Guardar) | OK | Ventana abierta, reproducida y guardada en scripts/toonhudanimations.txt |
 | Diseño | Subtab Paletas (Esports + JSON Export/Import + Tipografía .ttf) | OK | FontSelected=Gobold |
@@ -22,3 +22,4 @@
 | Renderizado 1:1 | Vista Pura + Exportar Captura .PNG 1:1 (Sin marcos del IDE) | OK | PureActive=True, CleanPng=1280x720 |
 | Marquesina Azul | Selección múltiple por recuadro azul + movimiento conjunto | OK | SelectedCount=3, MultiInspector=True, MovedTogether=True |
 | Creator Studio V5 | Drag&Drop + Intersección VS 2026 + FloatingBar + 4 Master Colors + Mod 3D | OK | Drop=True, Intersection=True (Note=Visible,Lbl=Collapsed,Fg=Collapsed,BasicTxt=Collapsed,Float=Visible), Master=True, Mod3D=True |
+| Regresión UX + 13 Zonas | Mover en 12 zonas + Checkbox Visibilidad + Ocultos/Elementos + Barra Flotante + Killfeed | OK | Zonas=12/12 (), VisOff=True, ShowHidden=True, Layers=True, BarFits=True, KfLint=True, KfHeal=True, KfOk=True |

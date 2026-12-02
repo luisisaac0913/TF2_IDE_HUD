@@ -288,6 +288,21 @@ public static class SchemeIndexer
         CollectSectionNames(hudRoot, doc, siblingNames, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
         LintSectionRecursive(root, doc.FilePath, scheme, siblingNames, list);
+
+        var kf = root.FindSectionRecursive("HudDeathNotice");
+        if (kf != null)
+        {
+            var xp = (kf.GetValue("xpos") ?? string.Empty).Trim();
+            if (xp.StartsWith("r", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(xp[1..], out int rVal) && rVal > 1250)
+            {
+                list.Add(new VdfDiagnostic(
+                    doc.FilePath, kf.Line, kf.Column,
+                    VdfDiagnosticSeverity.Error,
+                    $"Killfeed (HudDeathNotice) tiene xpos='{xp}', fuera de la pantalla en TF2.",
+                    "HUD004"));
+            }
+        }
         return list;
     }
 

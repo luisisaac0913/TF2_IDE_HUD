@@ -84,16 +84,18 @@ public static class HudControlGrouping
 
     public static string FindPrimaryControlKey(VdfSectionNode root, string clickedKey)
     {
-        if (root.FindSectionRecursive(clickedKey) == null) return clickedKey;
+        var clickedSec = root.FindSectionRecursive(clickedKey);
+        if (clickedSec == null) return clickedKey;
+        var scope = clickedSec.Parent ?? root;
 
         foreach (var suffix in LinkSuffixes)
         {
             if (clickedKey.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             {
                 var stem = clickedKey[..^suffix.Length];
-                if (root.FindSectionRecursive(stem) != null) return stem;
-                if (root.FindSectionRecursive("G_" + stem) != null) return "G_" + stem;
-                if (stem.StartsWith("G_", StringComparison.OrdinalIgnoreCase) && root.FindSectionRecursive(stem[2..]) != null)
+                if (scope.FindSection(stem) != null) return stem;
+                if (scope.FindSection("G_" + stem) != null) return "G_" + stem;
+                if (stem.StartsWith("G_", StringComparison.OrdinalIgnoreCase) && scope.FindSection(stem[2..]) != null)
                     return stem[2..];
             }
         }
@@ -104,6 +106,14 @@ public static class HudControlGrouping
     {
         var primary = FindPrimaryControlKey(root, primaryKey);
         var result = new List<string> { primary };
+        if (!string.Equals(primary, primaryKey, StringComparison.OrdinalIgnoreCase) &&
+            root.FindSectionRecursive(primaryKey) != null)
+        {
+            result.Add(primaryKey);
+        }
+
+        var primarySec = root.FindSectionRecursive(primary);
+        var scope = primarySec?.Parent ?? root;
 
         var stems = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { primary };
         if (primary.StartsWith("G_", StringComparison.OrdinalIgnoreCase))
@@ -118,7 +128,7 @@ public static class HudControlGrouping
             stems.Add("PlayerStatusHealth");
         }
 
-        foreach (var sec in root.Sections)
+        foreach (var sec in scope.Sections)
         {
             if (string.Equals(sec.Key, primary, StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -160,17 +170,43 @@ public static class HudControlGrouping
             string wKey = minmode && sec.FindProperties("wide_minmode").Any() ? "wide_minmode" : "wide";
             string hKey = minmode && sec.FindProperties("tall_minmode").Any() ? "tall_minmode" : "tall";
 
-            double w = VguiLayoutSolver.ResolveAxisSize(sec.GetValue(wKey, false, platform), parentW, 60);
-            double h = VguiLayoutSolver.ResolveAxisSize(sec.GetValue(hKey, false, platform), parentH, 24);
+            double effParentW = parentW;
+            double effParentH = parentH;
+            if (sec.Parent != null && sec.Parent != root)
+            {
+                effParentW = VguiLayoutSolver.ResolveAxisSize(sec.Parent.GetValue("wide", minmode, platform), parentW, parentW);
+                effParentH = VguiLayoutSolver.ResolveAxisSize(sec.Parent.GetValue("tall", minmode, platform), parentH, parentH);
+            }
+
+            double w = VguiLayoutSolver.ResolveAxisSize(sec.GetValue(wKey, false, platform), effParentW, 60);
+            double h = VguiLayoutSolver.ResolveAxisSize(sec.GetValue(hKey, false, platform), effParentH, 24);
             var oldXProp = sec.GetProperty(xKey, false, platform);
             var oldYProp = sec.GetProperty(yKey, false, platform);
             var oldX = oldXProp?.Value;
             var oldY = oldYProp?.Value;
-            double x = VguiLayoutSolver.ResolveAxisPos(oldX, parentW, w, 0);
-            double y = VguiLayoutSolver.ResolveAxisPos(oldY, parentH, h, 0);
+            double x = VguiLayoutSolver.ResolveAxisPos(oldX, effParentW, w, 0);
+            double y = VguiLayoutSolver.ResolveAxisPos(oldY, effParentH, h, 0);
 
-            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldX, x + deltaX, parentW, w), oldXProp?.Condition);
-            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldY, y + deltaY, parentH, h), oldYProp?.Condition);
+            bool hasPin = !string.IsNullOrWhiteSpace(sec.GetValue("pin_to_sibling", minmode, platform));
+            double nextX = hasPin ? (x - deltaX) : (x + deltaX);
+            double nextY = hasPin ? (y - deltaY) : (y + deltaY);
+
+            if (key.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
+            {
+                nextX = Math.Clamp(nextX, -(w - 180.0), effParentW - 80.0);
+                nextY = Math.Clamp(nextY, 0.0, effParentH - 40.0);
+            }
+
+            if (hasPin)
+            {
+                sec.SetOrAddProperty(xKey, ((int)Math.Round(nextX)).ToString(CultureInfo.InvariantCulture), oldXProp?.Condition);
+                sec.SetOrAddProperty(yKey, ((int)Math.Round(nextY)).ToString(CultureInfo.InvariantCulture), oldYProp?.Condition);
+            }
+            else
+            {
+                sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldX, nextX, effParentW, w), oldXProp?.Condition);
+                sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldY, nextY, effParentH, h), oldYProp?.Condition);
+            }
         }
     }
 

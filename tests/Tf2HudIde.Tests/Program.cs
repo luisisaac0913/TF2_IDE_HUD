@@ -1108,6 +1108,47 @@ internal static class Program
                    hwmEntry != null && hwmEntry.Length > 100 &&
                    matEntry != null && matEntry.Length > 80,
                 "Exported VPK contains remapped models/player/pyro.mdl, hwm/pyro.mdl, and materials/");
+
+            // 7. Regressions: $WIN32 section preference, pin_to_sibling drag, DamageAccountValue visibility, Killfeed repair
+            var hudDir = Path.Combine(tempRoot, "RegressionHud");
+            pm.CreateNewHudProject(templateRoot, hudDir, "RegressionHud", HudEditorMode.BasicVisual);
+
+            var freezeDoc = VdfParser.ParseFile(Path.Combine(hudDir, "resource", "ui", "freezepanel_basic.res"));
+            var freezeSec = freezeDoc.PrimarySection?.FindSectionRecursive("FreezePanelBase");
+            Assert(freezeSec != null && !string.Equals(freezeSec.Condition, "[$X360]", StringComparison.OrdinalIgnoreCase),
+                "FindSectionRecursive prefers [$WIN32] over [$X360] in freezepanel_basic.res");
+
+            // [$WIN32] property update should modify in-place instead of being shadowed by unconditioned duplicate
+            var condSec = VdfParser.Parse("\"R\" { \"C\" { \"visible\" \"1\" [$WIN32] } }").PrimarySection!.FindSection("C")!;
+            condSec.SetOrAddProperty("visible", "0");
+            Assert(condSec.GetValue("visible", false, "WINDOWS") == "0", "SetOrAddProperty updates [$WIN32] property so GetValue returns '0'");
+
+            // DamageAccountValue ApplyUnifiedVisibility toggles Alpha & visible cleanly for Composite View
+            var dmgPath = Path.Combine(hudDir, "resource", "ui", "huddamageaccount.res");
+            Assert(HudUnifiedBlocksService.ApplyUnifiedVisibility(dmgPath, "DamageAccountValue", false), "ApplyUnifiedVisibility updates DamageAccountValue");
+            var compAfterHide = VguiLayoutSolver.SolveCompositeHud(hudDir, 16.0 / 9.0, false, includeHidden: false);
+            Assert(!compAfterHide.Any(b => b.SectionKey == "DamageAccountValue"), "Hidden DamageAccountValue stays hidden in SolveCompositeHud");
+            var compShowHidden = VguiLayoutSolver.SolveCompositeHud(hudDir, 16.0 / 9.0, false, includeHidden: true);
+            Assert(compShowHidden.Any(b => b.SectionKey == "DamageAccountValue"), "ShowHidden restores hidden DamageAccountValue cleanly");
+
+            // pin_to_sibling visual drag moves element in exact screen direction
+            var menuPath = Path.Combine(hudDir, "resource", "ui", "mainmenuoverride.res");
+            var menuDocBefore = VdfParser.ParseFile(menuPath);
+            var storeBefore = VguiLayoutSolver.SolveDocument(hudDir, menuDocBefore, 16.0 / 9.0, false)
+                .First(b => b.SectionKey == "G_FriendsPanel");
+            HudControlGrouping.MoveControlGroup(menuDocBefore.PrimarySection!, "G_FriendsPanel", 25, 14, 853, 480, false);
+            var storeAfter = VguiLayoutSolver.SolveDocument(hudDir, menuDocBefore, 16.0 / 9.0, false)
+                .First(b => b.SectionKey == "G_FriendsPanel");
+            Assert(Math.Abs((storeAfter.X - storeBefore.X) - 25) < 1.5 && Math.Abs((storeAfter.Y - storeBefore.Y) - 14) < 1.5,
+                $"pin_to_sibling control moved in exact requested direction ({storeBefore.X}->{storeAfter.X}, {storeBefore.Y}->{storeAfter.Y})");
+
+            // Offscreen Killfeed detection + repair
+            var hudLayoutDoc = VdfParser.ParseFile(Path.Combine(hudDir, "scripts", "hudlayout.res"));
+            hudLayoutDoc.PrimarySection?.FindSectionRecursive("HudDeathNotice")?.SetOrAddProperty("xpos", "r2691");
+            File.WriteAllText(Path.Combine(hudDir, "scripts", "hudlayout.res"), hudLayoutDoc.ToText());
+            Assert(HudUnifiedBlocksService.RepairOffscreenKillfeedIfBroken(hudDir), "Repaired offscreen r2691 HudDeathNotice");
+            var kfFixedDoc = VdfParser.ParseFile(Path.Combine(hudDir, "scripts", "hudlayout.res"));
+            Assert(kfFixedDoc.PrimarySection?.FindSectionRecursive("HudDeathNotice")?.GetValue("xpos") == "r640", "Killfeed repaired to r640");
         }
         finally
         {

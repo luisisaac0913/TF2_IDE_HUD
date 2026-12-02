@@ -725,6 +725,122 @@ public partial class MainWindow
             Log("Creator Studio V5", "Drag&Drop + Intersección VS 2026 + FloatingBar + 4 Master Colors + Mod 3D",
                 droppedCreated && intersectionOk && masterOk && model3DOk,
                 $"Drop={droppedCreated}, Intersection={intersectionOk} ({interDetail}), Master={masterOk}, Mod3D={model3DOk}");
+
+            // =========================================================================
+            // FASE 13: FLUJO EXHAUSTIVO DE TODAS LAS ZONAS + CHECKBOX VISIBILIDAD + OCULTOS + BARRA SIN RECORTE + KILLFEED TF2
+            // =========================================================================
+            LoadProject(hudPath, HudEditorMode.BasicVisual);
+            await WaitForUiRenderAsync();
+
+            var zoneMoveTargets = new (RadioButton Btn, string ZoneName)[]
+            {
+                (ZoneHealthBtn, "Salud"),
+                (ZoneAmmoBtn, "Munición"),
+                (ZoneUberBtn, "Über"),
+                (ZoneDamageBtn, "Daño"),
+                (ZoneKillfeedBtn, "Killfeed"),
+                (ZoneTargetBtn, "TargetID"),
+                (ZoneScoreboardBtn, "Scoreboard"),
+                (ZoneMenuBtn, "Menú"),
+                (ZoneMatchBtn, "Match"),
+                (ZoneMetersBtn, "Medidores"),
+                (ZoneFreezeBtn, "FreezeCam"),
+                (ZoneClassesBtn, "Clases")
+            };
+
+            var failedMoves = new List<string>();
+            int zonesMovedOk = 0;
+            foreach (var (zBtn, zName) in zoneMoveTargets)
+            {
+                ClickToggle(zBtn, true);
+                await WaitForUiRenderAsync();
+                var candidate = Wireframe.SceneBoxes
+                    .Where(b => b.Visible && b.Width < 700)
+                    .OrderBy(b => b.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                    .FirstOrDefault(b => b.SectionKey != "Background");
+                if (candidate == null)
+                {
+                    failedMoves.Add($"{zName}:noBox");
+                    continue;
+                }
+
+                double beforeX = candidate.X, beforeY = candidate.Y;
+                Wireframe.SelectedKey = candidate.SectionKey;
+                Wireframe_BoxSelected(this, candidate);
+                Wireframe_BoxGeometryCommitted(this, (candidate, beforeX + 12, beforeY + 8, candidate.Width, candidate.Height));
+                await WaitForUiRenderAsync();
+
+                var moved = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey.Equals(candidate.SectionKey, StringComparison.OrdinalIgnoreCase));
+                if (moved != null && (Math.Abs(moved.X - (beforeX + 12)) < 2.0 && Math.Abs(moved.Y - (beforeY + 8)) < 2.0))
+                    zonesMovedOk++;
+                else
+                    failedMoves.Add($"{zName}:{candidate.SectionKey}({beforeX:0},{beforeY:0}->{moved?.X:0},{moved?.Y:0})");
+            }
+
+            // Checkbox "Mostrar elemento en pantalla" + ShowHiddenToggle + LayersPopup ("Elementos ▾")
+            ClickToggle(ZoneHealthBtn, true);
+            await WaitForUiRenderAsync();
+            var visTarget = Wireframe.SceneBoxes.First(b => b.Visible && !b.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase));
+            Wireframe.SelectedKey = visTarget.SectionKey;
+            Wireframe_BoxSelected(this, visTarget);
+            await WaitForUiRenderAsync();
+
+            InspBasicVisible.IsChecked = false;
+            BasicVisible_Click(InspBasicVisible, new RoutedEventArgs());
+            await WaitForUiRenderAsync();
+            bool checkTurnedOff = InspBasicVisible.IsChecked == false &&
+                                  !Wireframe.SceneBoxes.Any(b => b.SectionKey.Equals(visTarget.SectionKey, StringComparison.OrdinalIgnoreCase));
+
+            // Turn ON ShowHiddenToggle -> hidden item MUST return cleanly to canvas!
+            ClickToggle(ShowHiddenToggle, true);
+            await WaitForUiRenderAsync();
+            var hiddenReturned = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey.Equals(visTarget.SectionKey, StringComparison.OrdinalIgnoreCase));
+            bool showHiddenRevealsIt = hiddenReturned != null && !hiddenReturned.Visible;
+
+            // Open LayersPopup ("Elementos ▾") -> click "Mostrar" back on
+            ClickToggle(LayersPopoverBtn, true);
+            await WaitForUiRenderAsync();
+            var showLayerBtn = FindVisualChildren<Button>(LayersListHost)
+                .FirstOrDefault(b => b.Content?.ToString() == "Mostrar");
+            if (showLayerBtn != null) ClickBtn(showLayerBtn);
+            await WaitForUiRenderAsync();
+            ClickToggle(LayersPopoverBtn, false);
+            ClickToggle(ShowHiddenToggle, false);
+            await WaitForUiRenderAsync();
+            bool restoredFromLayers = Wireframe.SceneBoxes.Any(b => b.SectionKey.Equals(visTarget.SectionKey, StringComparison.OrdinalIgnoreCase) && b.Visible);
+
+            // CanvasFloatingBar edge-clamping check (CustomBox near right edge -> "Borrar" NOT clipped!)
+            ClickBtn(ZoneAllBtn);
+            await WaitForUiRenderAsync();
+            Wireframe_ComponentDropped(this, ("box", 820, 40));
+            await WaitForUiRenderAsync();
+            bool floatingFitsInside = CanvasFloatingBar.Visibility == Visibility.Visible &&
+                                      (CanvasFloatingBar.Margin.Left + CanvasFloatingBar.ActualWidth <= Wireframe.ActualWidth + 1.5);
+
+            // Killfeed offscreen repair + QuickAlign TopRight keeps Killfeed on-screen
+            var kfPath = Path.Combine(hudPath, "scripts", "hudlayout.res");
+            var kfDoc = VdfParser.ParseFile(kfPath);
+            kfDoc.PrimarySection?.FindSectionRecursive("HudDeathNotice")?.SetOrAddProperty("xpos", "r2691");
+            File.WriteAllText(kfPath, kfDoc.ToText());
+            bool linterCaughtKf = SchemeIndexer.LintUiDocument(hudPath, VdfParser.ParseFile(kfPath), _schemeIndex!).Any(d => d.Code == "HUD004");
+            bool healedKf = HudUnifiedBlocksService.RepairOffscreenKillfeedIfBroken(hudPath);
+            ClickToggle(ZoneKillfeedBtn, true);
+            await WaitForUiRenderAsync();
+            var kfBox = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey == "HudDeathNotice");
+            if (kfBox != null)
+            {
+                Wireframe.SelectedKey = kfBox.SectionKey;
+                Wireframe_BoxSelected(this, kfBox);
+                QuickAlign_Click(FindVisualChildren<Button>(BasicGeomCard).First(b => b.Tag?.ToString() == "TopRight"), new RoutedEventArgs());
+                await WaitForUiRenderAsync();
+            }
+            var kfAfterAlign = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey == "HudDeathNotice");
+            bool kfOnScreen = kfAfterAlign != null && kfAfterAlign.X >= 0 && kfAfterAlign.X + kfAfterAlign.Width <= VguiLayoutSolver.GetVirtualWidth(_aspectRatio) + 2;
+
+            Log("Regresión UX + 13 Zonas",
+                "Mover en 12 zonas + Checkbox Visibilidad + Ocultos/Elementos + Barra Flotante + Killfeed",
+                zonesMovedOk == 12 && checkTurnedOff && showHiddenRevealsIt && restoredFromLayers && floatingFitsInside && linterCaughtKf && healedKf && kfOnScreen,
+                $"Zonas={zonesMovedOk}/12 ({string.Join(";", failedMoves)}), VisOff={checkTurnedOff}, ShowHidden={showHiddenRevealsIt}, Layers={restoredFromLayers}, BarFits={floatingFitsInside}, KfLint={linterCaughtKf}, KfHeal={healedKf}, KfOk={kfOnScreen}");
         }
         catch (Exception ex)
         {

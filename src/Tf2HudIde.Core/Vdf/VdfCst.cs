@@ -73,16 +73,32 @@ public sealed class VdfSectionNode : VdfNode
     public IEnumerable<VdfSectionNode> Sections => Children.OfType<VdfSectionNode>();
     public IEnumerable<VdfPropertyNode> Properties => Children.OfType<VdfPropertyNode>();
 
-    public VdfSectionNode? FindSection(string key) =>
-        Sections.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase));
-
-    public VdfSectionNode? FindSectionRecursive(string key)
+    public VdfSectionNode? FindSection(string key, string activePlatform = "WINDOWS")
     {
-        var direct = FindSection(key);
+        VdfSectionNode? fallback = null;
+        foreach (var s in Sections)
+        {
+            if (!string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrWhiteSpace(s.Condition))
+            {
+                fallback ??= s;
+                continue;
+            }
+            if (MatchesCondition(s.Condition, activePlatform))
+                return s;
+        }
+        return fallback;
+    }
+
+    public VdfSectionNode? FindSectionRecursive(string key, string activePlatform = "WINDOWS")
+    {
+        var direct = FindSection(key, activePlatform);
         if (direct != null) return direct;
         foreach (var child in Sections)
         {
-            var found = child.FindSectionRecursive(key);
+            if (!string.IsNullOrWhiteSpace(child.Condition) && !MatchesCondition(child.Condition, activePlatform))
+                continue;
+            var found = child.FindSectionRecursive(key, activePlatform);
             if (found != null) return found;
         }
         return null;
@@ -117,6 +133,15 @@ public sealed class VdfSectionNode : VdfNode
         var existing = Properties.FirstOrDefault(p =>
             string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(p.Condition ?? string.Empty, condition ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+
+        if (existing == null && condition == null)
+        {
+            // If TF2 conditional property like [$WIN32]/[$WINDOWS] exists, update it so GetValue("WINDOWS") won't read stale data
+            existing = Properties.FirstOrDefault(p =>
+                string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(p.Condition) &&
+                MatchesCondition(p.Condition, "WINDOWS"));
+        }
 
         if (existing != null)
         {
