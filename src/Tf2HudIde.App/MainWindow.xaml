@@ -816,6 +816,14 @@
                                 <Button x:Name="ZoomResetBtn" Style="{StaticResource DuoSecondaryButton}" Content="Zoom: 100%"
                                         FontSize="10.5" Padding="8,4" Margin="6,1,0,1" Click="ResetZoom_Click"
                                         ToolTip="Rueda del ratón para Zoom · Botón central o Espacio+Arrastrar para Pan · Clic para restablecer 100%"/>
+
+                                <ToggleButton x:Name="PureInGameToggle" Content="Vista Pura" Style="{StaticResource DuoPillToggle}"
+                                              FontSize="10.5" Padding="9,4" Margin="6,1,0,1" Click="PureInGameToggle_Click"
+                                              ToolTip="Ocultar cuadrícula, guías y marcos del IDE para ver el HUD 1:1"/>
+
+                                <Button x:Name="ExportCanvasPngBtn" Style="{StaticResource DuoSecondaryButton}" Content="Captura .PNG"
+                                        FontSize="10.5" Padding="9,4" Margin="6,1,0,1" Click="ExportCanvasPng_Click"
+                                        ToolTip="Exportar captura limpia 1:1 del HUD (sin marcos del IDE)"/>
                             </WrapPanel>
                         </Border>
 

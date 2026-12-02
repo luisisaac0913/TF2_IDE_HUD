@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows.Media;
 using Tf2HudIde.Core.Layout;
+using Tf2HudIde.Core.Scheme;
 
 namespace Tf2HudIde.App.Controls;
 
@@ -97,6 +98,13 @@ public sealed class FontPreviewLoader
 
         if (key.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
             return "Scout  ✦  Medic";
+        if (key.Contains("ItemEffectMeterLabel", StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(label) || label.StartsWith('#')))
+        {
+            return label.StartsWith('#')
+                ? (Tf2LocalizationTokens.Resolve(label) ?? "CLOAK")
+                : "CLOAK";
+        }
         if (key.Contains("DamageAccountValue", StringComparison.OrdinalIgnoreCase))
             return "-98";
         if (label.Contains("%Health%", StringComparison.OrdinalIgnoreCase) ||
@@ -141,7 +149,10 @@ public sealed class FontPreviewLoader
         if (!string.IsNullOrWhiteSpace(label) && !label.StartsWith('#') && !label.StartsWith('%'))
             return label;
         if (label.StartsWith('#'))
-            return label.TrimStart('#').Replace("TF_", string.Empty).Replace("GameUI_", string.Empty);
+            return Tf2LocalizationTokens.Resolve(label) ?? label;
+        if (box.ControlName.Contains("ImageButton", StringComparison.OrdinalIgnoreCase))
+            return Tf2LocalizationTokens.Resolve("#GameMenu_" + box.FieldName.Replace("Button", string.Empty, StringComparison.OrdinalIgnoreCase))
+                   ?? box.FieldName;
         return box.FieldName;
     }
 }

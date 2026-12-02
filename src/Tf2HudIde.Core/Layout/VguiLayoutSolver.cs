@@ -35,7 +35,13 @@ public sealed record SolvedControlBox(
     int TextInsetY = 0,
     bool PaintBackground = true,
     double ParentOffsetX = 0,
-    double ParentOffsetY = 0
+    double ParentOffsetY = 0,
+    bool PaintBorder = true,
+    string? DrawColorRaw = null,
+    int SrcCornerWidth = 0,
+    int SrcCornerHeight = 0,
+    string? DefaultFgColorRaw = null,
+    string? DefaultBgColorRaw = null
 );
 
 public sealed class VguiLayoutSolver
@@ -495,6 +501,16 @@ public sealed class VguiLayoutSolver
             var paintBgRaw = sec.GetValue("paintbackground", minmode, platform);
             bool paintBg = string.IsNullOrWhiteSpace(paintBgRaw) || paintBgRaw == "1" ||
                            paintBgRaw.Equals("true", StringComparison.OrdinalIgnoreCase);
+            var paintBorderRaw = sec.GetValue("paintborder", minmode, platform);
+            bool paintBorder = string.IsNullOrWhiteSpace(paintBorderRaw) || paintBorderRaw == "1" ||
+                               paintBorderRaw.Equals("true", StringComparison.OrdinalIgnoreCase);
+            var subImageSec = sec.FindSection("SubImage");
+            var imagePath = sec.GetValue("image", minmode, platform) ?? subImageSec?.GetValue("image", minmode, platform);
+            var drawColorRaw = sec.GetValue("drawcolor", minmode, platform)
+                               ?? sec.GetValue("image_drawcolor", minmode, platform)
+                               ?? subImageSec?.GetValue("drawcolor", minmode, platform);
+            var defaultFgRaw = sec.GetValue("defaultFgColor_override", minmode, platform);
+            var defaultBgRaw = sec.GetValue("defaultBgColor_override", minmode, platform);
 
             result.Add(new SolvedControlBox(
                 item.SectionKey,
@@ -511,25 +527,33 @@ public sealed class VguiLayoutSolver
                 sec.GetValue("fillcolor", minmode, platform),
                 sec.GetValue("fgcolor_override", minmode, platform)
                     ?? sec.GetValue("fgcolor", minmode, platform)
-                    ?? sec.GetValue("defaultFgColor_override", minmode, platform),
+                    ?? defaultFgRaw,
                 sec.GetValue("bgcolor_override", minmode, platform)
                     ?? sec.GetValue("bgcolor", minmode, platform)
-                    ?? sec.GetValue("defaultBgColor_override", minmode, platform),
+                    ?? defaultBgRaw,
                 sec.GetValue("labelText", minmode, platform),
                 sec.GetValue("font", minmode, platform),
                 sec.GetValue("textAlignment", minmode, platform),
-                sec.GetValue("image", minmode, platform),
+                imagePath,
                 item.PinToSibling,
                 item.IsInherited,
                 sec.Line,
                 children,
                 sourceFilePath,
-                sec.GetValue("border", minmode, platform),
+                sec.GetValue("border", minmode, platform) ?? sec.GetValue("border_default", minmode, platform),
                 sec.GetValue("teambg_2", minmode, platform),
                 sec.GetValue("teambg_3", minmode, platform),
                 (int)ParseDouble(sec.GetValue("textinsetx", minmode, platform) ?? "0", 0),
                 (int)ParseDouble(sec.GetValue("textinsety", minmode, platform) ?? "0", 0),
-                paintBg));
+                paintBg,
+                0,
+                0,
+                paintBorder,
+                drawColorRaw,
+                (int)ParseDouble(sec.GetValue("src_corner_width", minmode, platform) ?? "0", 0),
+                (int)ParseDouble(sec.GetValue("src_corner_height", minmode, platform) ?? "0", 0),
+                defaultFgRaw,
+                defaultBgRaw));
         }
 
         return result;

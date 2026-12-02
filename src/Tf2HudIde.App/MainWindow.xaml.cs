@@ -174,6 +174,7 @@ public partial class MainWindow : Window
 
         var tfDir = VpkArchiveReader.ResolveTf2Dir();
         Tf2DirBox.Text = string.IsNullOrEmpty(tfDir) ? VpkArchiveReader.DefaultTf2Dir : tfDir;
+        Tf2LocalizationTokens.SetTf2Directory(tfDir);
         Wireframe.Tf2Directory = tfDir;
 
         AiChatPanel.InitializeContextProvider(BuildAiContextSnapshot);
@@ -784,6 +785,9 @@ public partial class MainWindow : Window
     {
         if (_schemeIndex == null) return;
         SyncCenterCrosshairPreview();
+        Wireframe.IsCompositeHudView = _isCompositeHudView;
+        Wireframe.ShowTvmPreview = !string.IsNullOrEmpty(_activeProjectRoot) &&
+                                   _guideService?.GetTransparentViewmodelsEnabled(_activeProjectRoot!) == true;
 
         if (_isCompositeHudView && !string.IsNullOrEmpty(_activeProjectRoot))
         {
@@ -2447,6 +2451,44 @@ public partial class MainWindow : Window
         Wireframe.ResetZoomAndPan();
     }
 
+    private void PureInGameToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool pure = PureInGameToggle.IsChecked == true;
+        if (pure && !Wireframe.MockInGame)
+        {
+            Wireframe.MockInGame = true;
+            MockToggleBtn.IsChecked = true;
+        }
+        Wireframe.PureInGamePreview = pure;
+        ShowToast(pure ? "Vista Pura 1:1 activada (sin cuadrícula ni marcos)." : "Vista de edición restaurada.", ToastKind.Info);
+    }
+
+    private void ExportCanvasPng_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Guardar captura limpia 1:1 del HUD",
+            Filter = "Imagen PNG (*.png)|*.png",
+            FileName = $"{new DirectoryInfo(_activeProjectRoot).Name}_hud_1a1.png",
+            DefaultExt = ".png"
+        };
+        if (dlg.ShowDialog() != true) return;
+        ExportCleanHudPngToPath(dlg.FileName, showToast: true);
+    }
+
+    private void ExportCleanHudPngToPath(string pngPath, bool showToast)
+    {
+        var bmp = Wireframe.RenderCleanHudBitmap();
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(pngPath))!);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using var fs = File.Create(pngPath);
+        encoder.Save(fs);
+        if (showToast)
+            ShowToast($"Captura 1:1 exportada ({bmp.PixelWidth}x{bmp.PixelHeight} sin marcos)", ToastKind.Success);
+    }
+
     private void Wireframe_MultiBoxesMoved(object? sender, (IReadOnlyList<SolvedControlBox> Boxes, double DeltaX, double DeltaY) e)
     {
         if (e.Boxes.Count == 0 || (Math.Abs(e.DeltaX) < 0.25 && Math.Abs(e.DeltaY) < 0.25)) return;
@@ -3224,6 +3266,17 @@ public partial class MainWindow : Window
         await WaitForUiRenderAsync();
         SaveVisualPng(Path.Combine(outDir, "09-chat-ia-vscode.png"));
         SetAiChatVisible(false);
+
+        // 10. Clean 1:1 HUD Capture without IDE chrome (pl_upward + TVM + Center Crosshair)
+        AllHudZone_Click(ZoneAllBtn, new RoutedEventArgs());
+        Wireframe.BackdropMode = Controls.CanvasBackdropMode.MapUpward;
+        Wireframe.ShowCenterCrosshair = true;
+        Wireframe.ShowTvmPreview = true;
+        await WaitForUiRenderAsync();
+        ExportCleanHudPngToPath(Path.Combine(outDir, "10-hud-puro-1a1.png"), showToast: false);
+
+        Wireframe.ShowTvmPreview = false;
+        Wireframe.BackdropMode = Controls.CanvasBackdropMode.Grid;
         Wireframe.ShowCenterCrosshair = false;
         CenterCrosshairToggle.IsChecked = false;
     }

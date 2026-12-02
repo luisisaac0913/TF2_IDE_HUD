@@ -1,26 +1,11 @@
-﻿# Simulación E2E — Launcher (`Tf2HudIde.Launcher.exe`)
+﻿# Simulación E2E Completa — IDE (`Tf2HudIde.exe`)
 
-- Total: **6** · Aprobadas: **6** · Fallidas: **0**
-
-| Acción | Estado | Detalle |
-| :--- | :---: | :--- |
-| Launcher: ThemeBtn_Click (Dark/Light) | OK | Theme cycled Dark -> Light -> Dark |
-| Launcher: Wizard Navigation + Name Auto-Path + Cancel | OK | WizDestBox=C:\Users\luisi\Downloads\tf2-hud-ide\projects\MiHudPrueba123 |
-| Launcher: Create HUD Project + Git Init | OK | HUD 'LauncherSimHUD' creado en 'C:\Users\luisi\AppData\Local\Temp\tf2launcher_sim_0828330b\LauncherSimHUD'.; gitOk=True |
-| Launcher: RecentFilterBox + Card Render + RemoveFromRecent | OK | removeButtons=1, removed=True |
-| Launcher: CheckUpdates_Click (GitHub API) | OK | Error consultando GitHub (422) en rama feat/menu-vtf-fix-and-studio-v4. |
-| Launcher: CLI Handoff Args & EditorExe Resolution | OK | Editor=Tf2HudIde.exe; args=(--empty, --guides) |
-
----
-
-# Simulación E2E Completa — IDE (`Tf2HudIde.exe`)
-
-- Total de bloques/acciones verificadas: **15** · Aprobadas: **15** · Fallidas: **0**
+- Total de bloques/acciones verificadas: **16** · Aprobadas: **16** · Fallidas: **0**
 
 | Categoría | Acción simulada | Estado | Resultado observado |
 | :--- | :--- | :---: | :--- |
 | StartHub | StartHub.ShowWizard + ThemeSync | OK | StartHub visible en modo Wizard |
-| Proyecto | Crear nuevo HUD desde plantilla + Git local | OK | HUD 'SimE2EHud' creado en 'C:\Users\luisi\AppData\Local\Temp\tf2ide_e2e_0191c8db\SimE2EHud'.; git=True |
+| Proyecto | Crear nuevo HUD desde plantilla + Git local | OK | HUD 'SimE2EHud' creado en 'C:\Users\luisi\AppData\Local\Temp\tf2ide_e2e_b3d43fa6\SimE2EHud'.; git=True |
 | Proyecto | LoadProject (BasicVisual) | OK | Titulo='Todo el HUD (Vista Completa)', Boxes=61 |
 | Proyecto | CloseProjectBtn -> ResetWorkspaceToEmpty -> Reabrir | OK | Reabierto 'SimE2EHud' |
 | Modo Básico | VISTA: recorrer 9 píldoras + filtro limpio Killfeed | OK | Salud:36, Munición:2, Über:16, Daño:1, Killfeed:1, TargetID:5, Scoreboard:24, Menú:42, Match HUD:5, Medidores:12, FreezeCam:2, Selección de Clase:35, Todo el HUD:61 |
@@ -34,4 +19,4 @@
 | Guías & Chat IA | UserGuides navegación + AiChatPanel + ApplyAiHudActions CST | OK | Tutorial navegado y acciones IA aplicadas al esquema/res |
 | Modo Avanzado | Explorer + Timeline + Views/Ratios + Inspector(_override) + CodeEdit/Linter + Undo/Redo + Diff + Esquema + NetCon + Restore | OK | Timeline=True, OverrideFix=True, LinterDirty=True, Diff=True, SchemeHits=740 |
 | Empaquetado Final | Tema Claro/Oscuro + Exportar .ZIP + Validación VDF de todo el HUD | OK | ZipEntries=500, ExcludesGit=True, VdfFilesChecked=312, Errors=0 |
-
+| Renderizado 1:1 | Vista Pura + Exportar Captura .PNG 1:1 (Sin marcos del IDE) | OK | PureActive=True, CleanPng=1280x720 |

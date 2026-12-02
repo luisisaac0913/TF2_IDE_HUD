@@ -593,6 +593,42 @@ public partial class MainWindow
             Log("Empaquetado Final", "Tema Claro/Oscuro + Exportar .ZIP + Validación VDF de todo el HUD",
                 lightApplied && zipOk && zipExcludesGit && zipEntries > 50 && parseErrors == 0,
                 $"ZipEntries={zipEntries}, ExcludesGit={zipExcludesGit}, VdfFilesChecked={parsedCount}, Errors={parseErrors}");
+
+            // =========================================================================
+            // FASE 10: VISTA PURA 1:1 + EXPORTAR CAPTURA .PNG SIN MARCOS DEL IDE
+            // =========================================================================
+            ClickBtn(ZoneAllBtn);
+            await WaitForUiRenderAsync();
+            PureInGameToggle.IsChecked = true;
+            PureInGameToggle_Click(PureInGameToggle, new RoutedEventArgs());
+            await WaitForUiRenderAsync();
+            bool pureActive = Wireframe.PureInGamePreview && Wireframe.MockInGame;
+
+            var cleanPngPath = Path.Combine(simRoot, "hud_pure_1a1.png");
+            ExportCleanHudPngToPath(cleanPngPath, showToast: false);
+            bool pngExists = File.Exists(cleanPngPath) && new FileInfo(cleanPngPath).Length > 2048;
+            int pngW = 0, pngH = 0;
+            if (pngExists)
+            {
+                using var fs = File.OpenRead(cleanPngPath);
+                var decoder = new System.Windows.Media.Imaging.PngBitmapDecoder(
+                    fs,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                if (decoder.Frames.Count > 0)
+                {
+                    pngW = decoder.Frames[0].PixelWidth;
+                    pngH = decoder.Frames[0].PixelHeight;
+                }
+            }
+
+            PureInGameToggle.IsChecked = false;
+            PureInGameToggle_Click(PureInGameToggle, new RoutedEventArgs());
+            await WaitForUiRenderAsync();
+
+            Log("Renderizado 1:1", "Vista Pura + Exportar Captura .PNG 1:1 (Sin marcos del IDE)",
+                pureActive && pngExists && pngW == 1280 && pngH == 720,
+                $"PureActive={pureActive}, CleanPng={pngW}x{pngH}");
         }
         catch (Exception ex)
         {

@@ -32,7 +32,14 @@ public sealed record HudBorderDef(
     string Inset,
     string BorderType,
     string FilePath,
-    int Line
+    int Line,
+    string? BackgroundType = null,
+    string? ColorRaw = null,
+    string? ImagePath = null,
+    int SrcCornerHeight = 0,
+    int SrcCornerWidth = 0,
+    string? LineColorRaw = null,
+    int LineThickness = 0
 );
 
 public sealed class SchemeIndex
@@ -200,7 +207,40 @@ public static class SchemeIndexer
             {
                 var inset = borderBlock.GetValue("inset", false, activePlatform) ?? "0 0 0 0";
                 var bType = borderBlock.GetValue("bordertype", false, activePlatform) ?? "Standard";
-                index.Borders[borderBlock.Key] = new HudBorderDef(borderBlock.Key, inset, bType, canonical, borderBlock.Line);
+                var bgType = borderBlock.GetValue("backgroundtype", false, activePlatform);
+                var colorRaw = borderBlock.GetValue("color", false, activePlatform);
+                var imagePath = borderBlock.GetValue("image", false, activePlatform);
+                int srcH = int.TryParse(borderBlock.GetValue("src_corner_height", false, activePlatform), out var hVal) ? hVal : 0;
+                int srcW = int.TryParse(borderBlock.GetValue("src_corner_width", false, activePlatform), out var wVal) ? wVal : 0;
+
+                string? lineColorRaw = null;
+                int lineThickness = 0;
+                foreach (var edgeName in new[] { "Top", "Bottom", "Left", "Right" })
+                {
+                    var edgeSec = borderBlock.FindSection(edgeName);
+                    if (edgeSec == null) continue;
+                    lineThickness = Math.Max(lineThickness, edgeSec.Sections.Count());
+                    foreach (var layerSec in edgeSec.Sections)
+                    {
+                        var layerColor = layerSec.GetValue("color", false, activePlatform);
+                        if (!string.IsNullOrWhiteSpace(layerColor))
+                            lineColorRaw ??= layerColor;
+                    }
+                }
+
+                index.Borders[borderBlock.Key] = new HudBorderDef(
+                    borderBlock.Key,
+                    inset,
+                    bType,
+                    canonical,
+                    borderBlock.Line,
+                    bgType,
+                    colorRaw,
+                    imagePath,
+                    srcH,
+                    srcW,
+                    lineColorRaw,
+                    lineThickness);
             }
         }
     }

@@ -35,6 +35,7 @@ internal static class Program
         RunSuite("StudioV3AndAiActionsTests (Palettes, .ttf fonts, single restore, overlaps, AI BYOK)", () => TestStudioV3AndAiActions(templateRoot));
         RunSuite("LauncherAndUpdaterTests (CLI launch options, GitHub commits/releases, HUD git init)", () => TestLauncherAndUpdater(templateRoot));
         RunSuite("Tf2FidelityAndAssetsTests (VPK reader, VTF encoder, Anim sim, Scoreboard/Menu presets, WAV)", () => TestTf2FidelityAndAssets(templateRoot));
+        RunSuite("NextLevelRenderingTests (Borders, VGUI properties, TF2 localization, VPK sprites)", () => TestNextLevelRendering(templateRoot));
         RunSuite("WhatIfAdversarialTests (Edge cases, corrupt inputs, empty workspace, security & recovery)", () => TestWhatIfAdversarial(templateRoot));
 
         Console.WriteLine();
@@ -907,6 +908,80 @@ internal static class Program
                 Directory.Delete(tempHud, recursive: true);
             }
         }
+    }
+
+    private static void TestNextLevelRendering(string root)
+    {
+        // 1. Extended Border indexing from clientscheme_borders.res
+        var scheme = SchemeIndexer.Build(root);
+        Assert(scheme.Borders.TryGetValue("G_HealthBorder", out var healthBorder) &&
+               !string.IsNullOrWhiteSpace(healthBorder.LineColorRaw) && healthBorder.LineThickness >= 1,
+            "SchemeIndexer extracts LineColorRaw and LineThickness for G_HealthBorder");
+        Assert(scheme.Borders.TryGetValue("SharpMainMenuButton", out var sharpBtnBorder) &&
+               sharpBtnBorder.BackgroundType == "2" &&
+               !string.IsNullOrWhiteSpace(sharpBtnBorder.ColorRaw) &&
+               !string.IsNullOrWhiteSpace(sharpBtnBorder.ImagePath) &&
+               sharpBtnBorder.SrcCornerHeight > 0,
+            "SchemeIndexer extracts BackgroundType=2, ColorRaw, ImagePath, and SrcCornerHeight for SharpMainMenuButton");
+
+        // 2. VGUI solver extracts SubImage, DrawColorRaw, DefaultBgColorRaw, BorderName & PaintBorder
+        var menuRes = Path.Combine(root, "resource", "ui", "mainmenuoverride.res");
+        var menuBoxes = VguiLayoutSolver.SolveDocument(root, VdfParser.ParseFile(menuRes));
+        var setupWrapper = FindBoxRecursive(menuBoxes, "CharacterSetupButton");
+        var setupBtn = setupWrapper != null ? FindBoxRecursive(setupWrapper.Children, "SubButton") : null;
+        setupBtn ??= FindBoxRecursiveByControlName(menuBoxes, "CExImageButton");
+        Assert(setupBtn != null && setupBtn.ControlName.Equals("CExImageButton", StringComparison.OrdinalIgnoreCase),
+            "VguiLayoutSolver locates CExImageButton (SubButton) in mainmenuoverride.res");
+        Assert(!string.IsNullOrWhiteSpace(setupBtn!.BorderName) &&
+               !string.IsNullOrWhiteSpace(setupBtn.DrawColorRaw) &&
+               !string.IsNullOrWhiteSpace(setupBtn.DefaultFgColorRaw),
+            "CExImageButton extracts border_default, image_drawcolor, and defaultFgColor_override metadata");
+
+        // 3. TF2 localization tokens
+        Assert(Tf2LocalizationTokens.Resolve("#GameMenu_Options") == "OPCIONES",
+            "#GameMenu_Options localizes cleanly");
+        Assert(Tf2LocalizationTokens.Resolve("#TF_Scout") == "SCOUT" &&
+               Tf2LocalizationTokens.Resolve("#TF_Medic") == "MEDIC",
+            "Class localization tokens resolve cleanly");
+        Assert(!Tf2LocalizationTokens.Resolve("#GameMenu_SomeFutureToken")!.StartsWith('#'),
+            "Unknown # tokens fall back cleanly without '#' prefix");
+
+        // 4. Local VPK sprite extraction + caching (when local TF2 install is present)
+        var tfDir = VpkArchiveReader.ResolveTf2Dir();
+        if (VpkArchiveReader.IsValidTf2Dir(tfDir))
+        {
+            Tf2LocalizationTokens.SetTf2Directory(tfDir);
+            var scoutSprite = VpkArchiveReader.TryLoadTf2VtfSprite(tfDir, "../hud/class_scoutred");
+            var weaponSprite = VpkArchiveReader.TryLoadTf2KillfeedIcon(tfDir, "d_scattergun");
+            Assert(scoutSprite != null && scoutSprite.Width > 0 && scoutSprite.Height > 0,
+                "VpkArchiveReader extracts class_scoutred.vtf sprite from TF2 VPK/cache");
+            Assert(weaponSprite != null && weaponSprite.Width > 0 && weaponSprite.Height > 0,
+                "VpkArchiveReader crops d_scattergun killfeed sprite from TF2 VPK atlas/mod_textures.txt");
+        }
+    }
+
+    private static SolvedControlBox? FindBoxRecursive(IReadOnlyList<SolvedControlBox> boxes, string key)
+    {
+        foreach (var b in boxes)
+        {
+            if (b.SectionKey.Equals(key, StringComparison.OrdinalIgnoreCase))
+                return b;
+            var child = FindBoxRecursive(b.Children, key);
+            if (child != null) return child;
+        }
+        return null;
+    }
+
+    private static SolvedControlBox? FindBoxRecursiveByControlName(IReadOnlyList<SolvedControlBox> boxes, string controlName)
+    {
+        foreach (var b in boxes)
+        {
+            if (b.ControlName.Equals(controlName, StringComparison.OrdinalIgnoreCase))
+                return b;
+            var child = FindBoxRecursiveByControlName(b.Children, controlName);
+            if (child != null) return child;
+        }
+        return null;
     }
 
     private sealed class FakeErrorHttpHandler : HttpMessageHandler
