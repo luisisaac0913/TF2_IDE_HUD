@@ -44,6 +44,9 @@ public static class HudControlGrouping
 
     public static string GetFriendlyName(string sectionKey, string? fallbackFieldName = null)
     {
+        if (sectionKey.StartsWith("CustomBox_", StringComparison.OrdinalIgnoreCase)) return "Caja Decorativa";
+        if (sectionKey.StartsWith("CustomLabel_", StringComparison.OrdinalIgnoreCase)) return "Texto Libre";
+        if (sectionKey.StartsWith("CustomBar_", StringComparison.OrdinalIgnoreCase)) return "Barra de Color";
         if (FriendlyNames.TryGetValue(sectionKey, out var friendly))
             return friendly;
         if (!string.IsNullOrEmpty(fallbackFieldName) && FriendlyNames.TryGetValue(fallbackFieldName, out var f2))

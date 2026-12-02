@@ -4,9 +4,11 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Tf2HudIde.Core.Assets;
 using Tf2HudIde.Core.Layout;
 using Tf2HudIde.Core.Presets;
 using Tf2HudIde.Core.Scheme;
+using Tf2HudIde.Core.Vdf;
 
 namespace Tf2HudIde.App.Controls;
 
@@ -14,7 +16,9 @@ public enum CanvasBackdropMode
 {
     Grid,
     BrightSky,
-    DarkMap
+    DarkMap,
+    MapUpward,
+    MapBadlands
 }
 
 public sealed class WireframeCanvas : FrameworkElement
@@ -22,6 +26,7 @@ public sealed class WireframeCanvas : FrameworkElement
     private List<SolvedControlBox> _boxes = [];
     private SchemeIndex? _scheme;
     private string _projectRoot = string.Empty;
+    private string _tf2Directory = VpkArchiveReader.ResolveTf2Dir();
     private double _aspectRatio = 16.0 / 9.0;
     private string? _selectedKey;
     private string? _hoveredKey;
@@ -31,7 +36,10 @@ public sealed class WireframeCanvas : FrameworkElement
     private bool _groupShadows = true;
     private bool _friendlyLabels;
     private HudMockState _mockState = HudMockState.Normal;
+    private HudTeamPreview _teamPreview = HudTeamPreview.Red;
     private CanvasBackdropMode _backdropMode = CanvasBackdropMode.Grid;
+    private HudAnimFrameState? _activeAnimFrame;
+    private string? _activeAnimLabel;
     private bool _showCenterCrosshair;
     private string? _centerCrosshairImagePath;
     private double _centerCrosshairSize = 24;
@@ -39,6 +47,8 @@ public sealed class WireframeCanvas : FrameworkElement
 
     private readonly FontPreviewLoader _fontLoader = new();
     private readonly Dictionary<string, BitmapSource?> _vtfCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, BitmapSource?> _backdropCache = new(StringComparer.OrdinalIgnoreCase);
+    private string? _lastBackdropSourceNote;
 
     // Viewport transform cache
     private Rect _viewportRect;
@@ -99,10 +109,39 @@ public sealed class WireframeCanvas : FrameworkElement
         set { _mockState = value; InvalidateVisual(); }
     }
 
+    public HudTeamPreview TeamPreview
+    {
+        get => _teamPreview;
+        set { _teamPreview = value; InvalidateVisual(); }
+    }
+
     public CanvasBackdropMode BackdropMode
     {
         get => _backdropMode;
         set { _backdropMode = value; InvalidateVisual(); }
+    }
+
+    public string Tf2Directory
+    {
+        get => _tf2Directory;
+        set
+        {
+            _tf2Directory = value ?? string.Empty;
+            _backdropCache.Clear();
+            _vtfCache.Clear();
+            if (!string.IsNullOrEmpty(_projectRoot))
+                _fontLoader.LoadFromProject(_projectRoot, _tf2Directory);
+            InvalidateVisual();
+        }
+    }
+
+    public string? LastBackdropSourceNote => _lastBackdropSourceNote;
+
+    public void SetAnimationFrame(HudAnimFrameState? frame, string? label = null)
+    {
+        _activeAnimFrame = frame;
+        _activeAnimLabel = label;
+        InvalidateVisual();
     }
 
     public bool ShowCenterCrosshair
@@ -129,11 +168,13 @@ public sealed class WireframeCanvas : FrameworkElement
         set { _selectedKey = value; InvalidateVisual(); }
     }
 
+    public IReadOnlyList<SolvedControlBox> SceneBoxes => _boxes;
+
     public void LoadProjectAssets(string projectRoot)
     {
         _projectRoot = projectRoot;
         _vtfCache.Clear();
-        _fontLoader.LoadFromProject(projectRoot);
+        _fontLoader.LoadFromProject(projectRoot, _tf2Directory);
     }
 
     public void SetScene(List<SolvedControlBox> boxes, SchemeIndex? scheme, double aspectRatio)
@@ -191,20 +232,56 @@ public sealed class WireframeCanvas : FrameworkElement
                 Color.FromRgb(22, 26, 34),
                 Color.FromRgb(42, 34, 30),
                 90),
+            CanvasBackdropMode.MapUpward => new LinearGradientBrush(
+                Color.FromRgb(118, 166, 206),
+                Color.FromRgb(166, 128, 92),
+                90),
+            CanvasBackdropMode.MapBadlands => new LinearGradientBrush(
+                Color.FromRgb(168, 128, 96),
+                Color.FromRgb(74, 52, 42),
+                90),
             _ => new SolidColorBrush(Color.FromArgb(24, 28, 176, 246))
         };
         dc.DrawRoundedRectangle(frameFill, new Pen(borderStrong, 2), _viewportRect, 8, 8);
 
-        if (_backdropMode != CanvasBackdropMode.Grid)
+        dc.PushClip(new RectangleGeometry(_viewportRect));
+        bool hasMapPhoto = false;
+        if (_backdropMode is CanvasBackdropMode.MapUpward or CanvasBackdropMode.MapBadlands)
+        {
+            var mapBmp = ResolveMapBackdropBitmap(_backdropMode.ToString());
+            if (mapBmp != null)
+            {
+                hasMapPhoto = true;
+                double imgAspect = (double)mapBmp.PixelWidth / Math.Max(1, mapBmp.PixelHeight);
+                double viewAspect = drawW / Math.Max(1, drawH);
+                Rect destRect = imgAspect >= viewAspect
+                    ? new Rect(vx - (drawH * imgAspect - drawW) / 2.0, vy, drawH * imgAspect, drawH)
+                    : new Rect(vx, vy - (drawW / imgAspect - drawH) / 2.0, drawW, drawW / imgAspect);
+                dc.DrawImage(mapBmp, destRect);
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(32, 0, 0, 0)), null, _viewportRect);
+            }
+        }
+        else
+        {
+            _lastBackdropSourceNote = null;
+        }
+
+        if (_backdropMode != CanvasBackdropMode.Grid && !hasMapPhoto)
         {
             var groundBrush = _backdropMode == CanvasBackdropMode.BrightSky
                 ? new SolidColorBrush(Color.FromArgb(140, 148, 128, 102))
-                : new SolidColorBrush(Color.FromArgb(140, 16, 18, 24));
+                : _backdropMode == CanvasBackdropMode.MapBadlands
+                    ? new SolidColorBrush(Color.FromArgb(165, 118, 72, 48))
+                    : _backdropMode == CanvasBackdropMode.MapUpward
+                        ? new SolidColorBrush(Color.FromArgb(155, 96, 86, 68))
+                        : new SolidColorBrush(Color.FromArgb(140, 16, 18, 24));
             var horizonRect = new Rect(vx, vy + drawH * 0.56, drawW, drawH * 0.44);
             dc.DrawRoundedRectangle(groundBrush, null, horizonRect, 0, 0);
         }
 
-        var gridPen = new Pen(gridBrush, 0.7);
+        var gridColor = gridBrush is SolidColorBrush gsc ? gsc.Color : Colors.DimGray;
+        byte gridAlpha = hasMapPhoto ? (byte)36 : _mockInGame ? (byte)70 : gridColor.A;
+        var gridPen = new Pen(new SolidColorBrush(Color.FromArgb(gridAlpha, gridColor.R, gridColor.G, gridColor.B)), 0.7);
         for (double gx = 24; gx < vw; gx += 24)
         {
             double sx = vx + gx * _scale;
@@ -216,14 +293,13 @@ public sealed class WireframeCanvas : FrameworkElement
             dc.DrawLine(gridPen, new Point(vx, sy), new Point(vx + drawW, sy));
         }
 
-        var centerPen = new Pen(blueBrush, 1) { DashStyle = DashStyles.Dash };
+        var centerPen = new Pen(blueBrush, _mockInGame ? 0.6 : 1.0) { DashStyle = DashStyles.Dash };
         dc.DrawLine(centerPen, new Point(vx + drawW / 2.0, vy), new Point(vx + drawW / 2.0, vy + drawH));
         dc.DrawLine(centerPen, new Point(vx, vy + drawH / 2.0), new Point(vx + drawW, vy + drawH / 2.0));
 
         var flatLookup = new Dictionary<string, SolvedControlBox>(StringComparer.OrdinalIgnoreCase);
         FlattenLookup(_boxes, flatLookup);
 
-        dc.PushClip(new RectangleGeometry(_viewportRect));
         DrawBoxList(dc, _boxes, 0, 0, flatLookup, blueBrush, purpleBrush, greenBrush, yellowBrush, textPrimary, textMuted);
 
         // Magnetic Snap Guides during drag
@@ -260,9 +336,12 @@ public sealed class WireframeCanvas : FrameworkElement
                 _ => string.Empty
             }
             : string.Empty;
-        var modeTag = _mockInGame ? $" · Mock In-Game{stateTag}" : string.Empty;
+        var teamTag = _mockInGame ? $" · {(_teamPreview == HudTeamPreview.Red ? "RED" : "BLU")}" : string.Empty;
+        var animTag = !string.IsNullOrWhiteSpace(_activeAnimLabel) ? $" · ▶ {_activeAnimLabel}" : string.Empty;
+        var mapTag = !string.IsNullOrWhiteSpace(_lastBackdropSourceNote) ? $" · {_lastBackdropSourceNote}" : string.Empty;
+        var modeTag = _mockInGame ? $" · Mock In-Game{stateTag}{teamTag}" : string.Empty;
         var warnTag = _warningKeys.Count > 0 ? $" · {_warningKeys.Count} solape/borde" : string.Empty;
-        var ratioLabel = $"{(int)Math.Round(vw)}x480 (TF2 Virtual{modeTag}{warnTag})";
+        var ratioLabel = $"{(int)Math.Round(vw)}x480 (TF2 Virtual{modeTag}{animTag}{mapTag}{warnTag})";
         var ft = CreateText(ratioLabel, 11, textMuted, FontWeights.SemiBold);
         dc.DrawText(ft, new Point(vx + 6, vy - 18));
     }
@@ -282,8 +361,17 @@ public sealed class WireframeCanvas : FrameworkElement
     {
         foreach (var box in list)
         {
+            double animAlphaOverride = -1;
+            if (_activeAnimFrame != null &&
+                (_activeAnimFrame.AlphaOverrides.TryGetValue(box.SectionKey, out double aOv) ||
+                 _activeAnimFrame.AlphaOverrides.TryGetValue(box.FieldName, out aOv)))
+            {
+                animAlphaOverride = aOv;
+            }
+
             bool isOffscreen = box.X < -500 || box.Y < -500 || box.X > 2000 || box.Y > 1500;
-            if (!_showHidden && (!box.Visible || box.Alpha == 0 || isOffscreen))
+            bool isHiddenOrZero = !box.Visible || (box.Alpha == 0 && animAlphaOverride <= 0);
+            if (!_showHidden && (isHiddenOrZero || isOffscreen))
                 continue;
 
             double absX = parentX + box.X;
@@ -302,30 +390,69 @@ public sealed class WireframeCanvas : FrameworkElement
                                          string.IsNullOrWhiteSpace(box.FillColorRaw) &&
                                          string.IsNullOrWhiteSpace(box.BgColorRaw);
 
+            double animAlphaFactor = 1.0;
+            if (_activeAnimFrame != null)
+            {
+                if (_activeAnimFrame.AlphaOverrides.TryGetValue(box.SectionKey, out double ovA) ||
+                    _activeAnimFrame.AlphaOverrides.TryGetValue(box.FieldName, out ovA))
+                {
+                    animAlphaFactor = Math.Clamp(ovA / 255.0, 0.0, 1.0);
+                }
+            }
+
             Color baseColor = ResolvePreviewColor(box, blue);
-            byte fillAlpha = isFullScreenContainer
-                ? (byte)6
-                : box.Visible ? (byte)Math.Clamp((int)(baseColor.A * 0.25), 25, 110) : (byte)18;
+            if (_activeAnimFrame != null &&
+                (_activeAnimFrame.BgColorOverrides.TryGetValue(box.SectionKey, out var bgOv) ||
+                 _activeAnimFrame.BgColorOverrides.TryGetValue(box.FieldName, out bgOv)))
+            {
+                baseColor = Color.FromArgb(bgOv.A, bgOv.R, bgOv.G, bgOv.B);
+            }
+
+            bool hasExplicitPanelFill = box.PaintBackground &&
+                (!string.IsNullOrWhiteSpace(box.FillColorRaw) || !string.IsNullOrWhiteSpace(box.BgColorRaw));
+
+            byte fillAlpha;
+            if (isFullScreenContainer)
+                fillAlpha = (byte)6;
+            else if (!box.Visible)
+                fillAlpha = (byte)18;
+            else if (_mockInGame && hasExplicitPanelFill)
+                fillAlpha = (byte)Math.Clamp((int)Math.Round(baseColor.A * animAlphaFactor), 0, 240);
+            else if (_mockInGame)
+                fillAlpha = (byte)Math.Clamp((int)Math.Round(24 * animAlphaFactor), 0, 60);
+            else
+                fillAlpha = (byte)Math.Clamp((int)(baseColor.A * 0.25 * animAlphaFactor), 25, 110);
+
             var fill = new SolidColorBrush(Color.FromArgb(fillAlpha, baseColor.R, baseColor.G, baseColor.B));
 
             bool hasOverlapWarn = _warningKeys.Contains(box.SectionKey);
+            byte strokeAlpha = _mockInGame && !isSelected && !isHovered && !hasOverlapWarn
+                ? (byte)55
+                : (byte)(isFullScreenContainer ? 90 : 200);
             Brush strokeBrush = isSelected ? yellow :
                 hasOverlapWarn ? (TryFindResource("DuoOrangeBrush") as Brush ?? Brushes.DarkOrange) :
                 isHovered ? blue :
                 box.IsInheritedFromBase ? purple :
-                box.Visible ? new SolidColorBrush(Color.FromArgb(isFullScreenContainer ? (byte)90 : (byte)200, baseColor.R, baseColor.G, baseColor.B)) : textMuted;
+                box.Visible ? new SolidColorBrush(Color.FromArgb(strokeAlpha, baseColor.R, baseColor.G, baseColor.B)) : textMuted;
 
-            var pen = new Pen(strokeBrush, isSelected ? 2.4 : hasOverlapWarn ? 2.0 : isFullScreenContainer ? 0.9 : 1.2);
+            var pen = new Pen(strokeBrush, isSelected ? 2.4 : hasOverlapWarn ? 2.0 : isFullScreenContainer ? 0.9 : _mockInGame ? 0.65 : 1.2);
             if (!box.Visible || isFullScreenContainer) pen.DashStyle = DashStyles.Dot;
 
             dc.DrawRoundedRectangle(fill, pen, rect, 3, 3);
 
-            // Render VTF thumbnail when available
-            if (!string.IsNullOrWhiteSpace(box.ImagePath))
+            // Render team-aware VTF thumbnail when available
+            var preferredImg = _teamPreview == HudTeamPreview.Red
+                ? (box.TeamBgRed ?? box.ImagePath)
+                : (box.TeamBgBlue ?? box.ImagePath);
+            if (!string.IsNullOrWhiteSpace(preferredImg))
             {
-                var vtfBmp = ResolveVtfBitmap(box.ImagePath);
+                var vtfBmp = ResolveVtfBitmap(preferredImg);
                 if (vtfBmp != null)
+                {
+                    if (animAlphaFactor < 0.99) dc.PushOpacity(animAlphaFactor);
                     dc.DrawImage(vtfBmp, rect);
+                    if (animAlphaFactor < 0.99) dc.Pop();
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(box.PinToSibling) && flatLookup.TryGetValue(box.PinToSibling, out var sib))
@@ -375,47 +502,136 @@ public sealed class WireframeCanvas : FrameworkElement
 
     private void DrawMockText(DrawingContext dc, SolvedControlBox box, Rect rect, Brush fallbackText)
     {
-        var text = FontPreviewLoader.GetMockDisplayText(box, _mockState);
-        Brush fg = fallbackText;
-        string? rawColor = ResolveStateTokenColor(box);
-        if (!string.IsNullOrWhiteSpace(rawColor))
+        if (box.FieldName.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
         {
-            if (SchemeIndexer.TryParseRgba(rawColor, out byte r, out byte g, out byte b, out byte a))
-                fg = new SolidColorBrush(Color.FromArgb(a, r, g, b));
-            else if (_scheme != null && _scheme.Colors.TryGetValue(rawColor.Trim(), out var def))
-                fg = new SolidColorBrush(Color.FromArgb(def.A, def.R, def.G, def.B));
+            DrawKillfeedMockPill(dc, box, rect);
+            return;
         }
 
+        var text = FontPreviewLoader.GetMockDisplayText(box, _mockState, _teamPreview);
+        Color fgColor = fallbackText is SolidColorBrush fbSc ? fbSc.Color : Colors.White;
+
+        if (_activeAnimFrame != null &&
+            (_activeAnimFrame.FgColorOverrides.TryGetValue(box.SectionKey, out var animFg) ||
+             _activeAnimFrame.FgColorOverrides.TryGetValue(box.FieldName, out animFg) ||
+             _activeAnimFrame.FgColorOverrides.TryGetValue("G_" + box.FieldName, out animFg)))
+        {
+            fgColor = Color.FromArgb(animFg.A, animFg.R, animFg.G, animFg.B);
+        }
+        else
+        {
+            string? rawColor = ResolveStateTokenColor(box);
+            if (!string.IsNullOrWhiteSpace(rawColor))
+            {
+                if (SchemeIndexer.TryParseRgba(rawColor, out byte r, out byte g, out byte b, out byte a))
+                    fgColor = Color.FromArgb(a, r, g, b);
+                else if (_scheme != null && _scheme.Colors.TryGetValue(rawColor.Trim(), out var def))
+                    fgColor = Color.FromArgb(def.A, def.R, def.G, def.B);
+            }
+        }
+
+        Brush fg = new SolidColorBrush(fgColor);
         var family = new FontFamily("Segoe UI Variable Text, Segoe UI");
         double fontPx = Math.Clamp(rect.Height * 0.55, 10, 42);
         var weight = FontWeights.Bold;
+        bool dropShadow = false;
+        bool outline = false;
 
         if (!string.IsNullOrWhiteSpace(box.FontName) && _scheme != null && _scheme.Fonts.TryGetValue(box.FontName.Trim(), out var fdef))
         {
             family = _fontLoader.ResolveFontFamily(fdef.FontFamily);
             if (double.TryParse(fdef.Tall, NumberStyles.Float, CultureInfo.InvariantCulture, out double tall))
-                fontPx = Math.Clamp(tall * _scale * 0.85, 9, 64);
+                fontPx = Math.Clamp(tall * _scale * 0.90, 8, 96);
             if (int.TryParse(fdef.Weight, out int wNum) && wNum >= 600)
                 weight = FontWeights.ExtraBold;
+            dropShadow = fdef.Dropshadow;
+            outline = fdef.Outline;
         }
 
         var typeface = new Typeface(family, FontStyles.Normal, weight, FontStretches.Normal);
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, fontPx, fg, dpi);
+        double insetX = box.TextInsetX * _scale;
+        double maxFitW = Math.Max(12, rect.Width - 6 - Math.Abs(insetX));
 
-        // Scale down mock numbers/labels cleanly so "100%" or "24" doesn't truncate to "10..."
-        double maxFitW = Math.Max(12, rect.Width - 6);
-        if (ft.Width > maxFitW && fontPx > 9)
+        FormattedText BuildFt(double px, Brush brush)
         {
-            double shrunkPx = Math.Clamp(fontPx * (maxFitW / ft.Width), 8.5, fontPx);
-            ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, shrunkPx, fg, dpi);
+            var f = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, px, brush, dpi)
+            {
+                MaxLineCount = 1,
+                Trimming = TextTrimming.CharacterEllipsis
+            };
+            return f;
         }
 
+        var ft = BuildFt(fontPx, fg);
+        if (ft.Width > maxFitW && fontPx > 9)
+        {
+            fontPx = Math.Clamp(fontPx * (maxFitW / ft.Width), 8.5, fontPx);
+            ft = BuildFt(fontPx, fg);
+        }
         ft.MaxTextWidth = maxFitW;
-        ft.MaxLineCount = 1;
-        ft.Trimming = TextTrimming.CharacterEllipsis;
-        double y = rect.Y + Math.Max(0, (rect.Height - ft.Height) / 2.0);
-        dc.DrawText(ft, new Point(rect.X + 4, y));
+
+        var align = (box.TextAlignment ?? "west").Trim().ToLowerInvariant();
+        double x = align.Contains("center", StringComparison.Ordinal) || align is "north" or "south"
+            ? rect.X + Math.Max(2, (rect.Width - ft.Width) / 2.0)
+            : align.Contains("east", StringComparison.Ordinal)
+                ? rect.Right - ft.Width - Math.Max(3, insetX)
+                : rect.X + 3 + Math.Max(0, insetX);
+
+        double y = align.StartsWith("north", StringComparison.Ordinal)
+            ? rect.Y + 2
+            : align.StartsWith("south", StringComparison.Ordinal)
+                ? rect.Bottom - ft.Height - 2
+                : rect.Y + Math.Max(0, (rect.Height - ft.Height) / 2.0);
+
+        if (outline)
+        {
+            var olBrush = new SolidColorBrush(Color.FromArgb((byte)Math.Min(230, (int)fgColor.A), 12, 12, 16));
+            double d = Math.Max(1.0, _scale * 0.9);
+            foreach (var (ox, oy) in new[] { (-d, 0.0), (d, 0.0), (0.0, -d), (0.0, d) })
+            {
+                var olFt = BuildFt(fontPx, olBrush);
+                olFt.MaxTextWidth = maxFitW;
+                dc.DrawText(olFt, new Point(x + ox, y + oy));
+            }
+        }
+        else if (dropShadow || box.FieldName.Contains("HealthValue", StringComparison.OrdinalIgnoreCase) || box.FieldName.Contains("Ammo", StringComparison.OrdinalIgnoreCase))
+        {
+            var shBrush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(fgColor.A * 0.55), 0, 0, 0));
+            var shFt = BuildFt(fontPx, shBrush);
+            shFt.MaxTextWidth = maxFitW;
+            dc.DrawText(shFt, new Point(x + Math.Max(1.0, _scale), y + Math.Max(1.0, _scale)));
+        }
+
+        dc.DrawText(ft, new Point(x, y));
+    }
+
+    private void DrawKillfeedMockPill(DrawingContext dc, SolvedControlBox box, Rect rect)
+    {
+        var bg = new SolidColorBrush(Color.FromArgb(205, 226, 222, 214));
+        var pillRect = new Rect(rect.X + 2, rect.Y + 2, Math.Max(40, rect.Width - 4), Math.Clamp(rect.Height * 0.42, 18, 28));
+        dc.DrawRoundedRectangle(bg, new Pen(new SolidColorBrush(Color.FromArgb(180, 35, 35, 40)), 1), pillRect, 4, 4);
+
+        var killerCol = _teamPreview == HudTeamPreview.Red ? Color.FromRgb(189, 58, 58) : Color.FromRgb(82, 128, 165);
+        var victimCol = _teamPreview == HudTeamPreview.Red ? Color.FromRgb(82, 128, 165) : Color.FromRgb(189, 58, 58);
+
+        var family = _fontLoader.ResolveFontFamily("TF2 Secondary");
+        double px = Math.Clamp(pillRect.Height * 0.52, 9, 16);
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+
+        var killerFt = new FormattedText("Scout", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            new Typeface(family, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), px, new SolidColorBrush(killerCol), dpi);
+        var iconFt = new FormattedText("  ✦  ", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            new Typeface(family, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), px, Brushes.DimGray, dpi);
+        var victimFt = new FormattedText("Medic", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            new Typeface(family, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), px, new SolidColorBrush(victimCol), dpi);
+
+        double totalW = killerFt.Width + iconFt.Width + victimFt.Width;
+        double startX = pillRect.X + Math.Max(6, (pillRect.Width - totalW) / 2.0);
+        double textY = pillRect.Y + Math.Max(1, (pillRect.Height - killerFt.Height) / 2.0);
+        dc.DrawText(killerFt, new Point(startX, textY));
+        dc.DrawText(iconFt, new Point(startX + killerFt.Width, textY));
+        dc.DrawText(victimFt, new Point(startX + killerFt.Width + iconFt.Width, textY));
     }
 
     private string? ResolveStateTokenColor(SolvedControlBox box)
@@ -439,25 +655,72 @@ public sealed class WireframeCanvas : FrameworkElement
         return box.FgColorRaw;
     }
 
+    private BitmapSource? ResolveMapBackdropBitmap(string backdropKey)
+    {
+        if (_backdropCache.TryGetValue(backdropKey, out var cached))
+        {
+            _lastBackdropSourceNote = cached != null ? $"TF2 VPK ({backdropKey})" : "Respaldo (define carpeta TF2)";
+            return cached;
+        }
+
+        var tfDir = VpkArchiveReader.ResolveTf2Dir(_tf2Directory);
+        var decoded = VpkArchiveReader.TryLoadTf2Backdrop(tfDir, backdropKey, out var note);
+        BitmapSource? bmp = decoded == null ? null : BgraToBitmapSource(decoded);
+        _backdropCache[backdropKey] = bmp;
+        _lastBackdropSourceNote = note ?? (bmp == null ? "Respaldo (sin carpeta TF2)" : "TF2 VPK");
+        return bmp;
+    }
+
+    private static BitmapSource BgraToBitmapSource(VtfImage vtf)
+    {
+        var wb = new WriteableBitmap(vtf.Width, vtf.Height, 96, 96, PixelFormats.Bgra32, null);
+        wb.WritePixels(new Int32Rect(0, 0, vtf.Width, vtf.Height), vtf.Bgra32Pixels, vtf.Width * 4, 0);
+        wb.Freeze();
+        return wb;
+    }
+
     private BitmapSource? ResolveVtfBitmap(string imagePath)
     {
         if (string.IsNullOrEmpty(_projectRoot)) return null;
         if (_vtfCache.TryGetValue(imagePath, out var cached)) return cached;
 
         var norm = imagePath.Replace('\\', '/').TrimStart('/');
+        while (norm.StartsWith("../", StringComparison.Ordinal))
+            norm = norm[3..];
         if (!norm.EndsWith(".vtf", StringComparison.OrdinalIgnoreCase)) norm += ".vtf";
 
         var candidate1 = Path.Combine(_projectRoot, "materials", "vgui", norm.Replace('/', Path.DirectorySeparatorChar));
         var candidate2 = Path.Combine(_projectRoot, "materials", norm.Replace('/', Path.DirectorySeparatorChar));
         var target = File.Exists(candidate1) ? candidate1 : File.Exists(candidate2) ? candidate2 : null;
 
-        var bmp = target != null ? CrosshairPickerControl.DecodeToBitmap(target) : null;
+        BitmapSource? bmp = target != null ? CrosshairPickerControl.DecodeToBitmap(target) : null;
+        if (bmp == null && !string.IsNullOrWhiteSpace(_tf2Directory))
+        {
+            var vpkDir = Path.Combine(VpkArchiveReader.ResolveTf2Dir(_tf2Directory), "tf2_textures_dir.vpk");
+            if (File.Exists(vpkDir))
+            {
+                var raw = VpkArchiveReader.ExtractEntryBytes(vpkDir, $"materials/vgui/{norm}")
+                          ?? VpkArchiveReader.ExtractEntryBytes(vpkDir, $"materials/{norm}");
+                var decoded = raw != null ? VtfDecoder.Decode(raw) : null;
+                if (decoded != null)
+                    bmp = BgraToBitmapSource(decoded);
+            }
+        }
+
         _vtfCache[imagePath] = bmp;
         return bmp;
     }
 
     private Color ResolvePreviewColor(SolvedControlBox box, Brush fallbackBrush)
     {
+        var key = box.FieldName;
+        if (_mockInGame && (key.Contains("TargetIDBG", StringComparison.OrdinalIgnoreCase) || key.Equals("G_TargetBg", StringComparison.OrdinalIgnoreCase)))
+        {
+            return _teamPreview == HudTeamPreview.Red
+                ? Color.FromArgb(200, 145, 42, 42)
+                : Color.FromArgb(200, 52, 86, 122);
+        }
+
         var raw = box.FillColorRaw ?? box.BgColorRaw ?? box.FgColorRaw;
         if (!string.IsNullOrWhiteSpace(raw))
         {
@@ -604,7 +867,17 @@ public sealed class WireframeCanvas : FrameworkElement
 
         double nx = box.X + dx;
         double ny = box.Y + dy;
-        UpdateTempGeometry(box.SectionKey, nx, ny, box.Width, box.Height);
+        UpdateTempGeometry(box.SectionKey, nx, ny, box.Width, box.Height, box.SourceFilePath);
+        if (_groupShadows)
+        {
+            foreach (var other in _boxes.ToList())
+            {
+                if (string.Equals(other.SectionKey, box.SectionKey, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(other.SourceFilePath ?? string.Empty, box.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsSiblingLinkedInGroup(box.SectionKey, other.SectionKey))
+                    UpdateTempPositionOnly(other.SectionKey, other.X + dx, other.Y + dy, other.SourceFilePath);
+            }
+        }
         BoxGeometryCommitted?.Invoke(this, (box, nx, ny, box.Width, box.Height));
         e.Handled = true;
     }

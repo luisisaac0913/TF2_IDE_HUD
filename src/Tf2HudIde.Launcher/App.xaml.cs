@@ -37,6 +37,29 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        int simIdx = Array.FindIndex(e.Args, a => a.Equals("--simulate-hub", StringComparison.OrdinalIgnoreCase));
+        if (simIdx >= 0)
+        {
+            string outPath = simIdx + 1 < e.Args.Length
+                ? e.Args[simIdx + 1]
+                : Path.Combine(Path.GetTempPath(), "tf2-launcher-e2e.md");
+
+            var win = new LauncherWindow
+            {
+                ShowActivated = false,
+                ShowInTaskbar = false,
+                Left = -32000,
+                Top = -32000,
+                Width = 1240,
+                Height = 820
+            };
+            MainWindow = win;
+            win.Show();
+            int exitCode = await win.RunHubSimulationAsync(outPath);
+            Shutdown(exitCode);
+            return;
+        }
+
         int renderIdx = Array.FindIndex(e.Args, a => a.Equals("--render-guide-hub", StringComparison.OrdinalIgnoreCase));
         if (renderIdx >= 0)
         {

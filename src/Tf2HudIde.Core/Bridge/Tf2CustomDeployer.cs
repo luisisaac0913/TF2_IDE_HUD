@@ -16,6 +16,13 @@ public static class Tf2CustomDeployer
 
     public static DeployStatus InspectLink(string tf2CustomDir, string hudFolderName, string activeProjectPath)
     {
+        if (string.IsNullOrWhiteSpace(activeProjectPath) || !Directory.Exists(activeProjectPath))
+        {
+            return new DeployStatus(Directory.Exists(tf2CustomDir), false,
+                Path.Combine(tf2CustomDir, hudFolderName), null,
+                "Abre o crea un proyecto HUD antes de vincularlo en tf/custom.");
+        }
+
         if (!Directory.Exists(tf2CustomDir))
         {
             return new DeployStatus(false, false, Path.Combine(tf2CustomDir, hudFolderName), null,
@@ -48,6 +55,9 @@ public static class Tf2CustomDeployer
 
     public static (bool Success, string Message) CreateJunction(string tf2CustomDir, string hudFolderName, string activeProjectPath)
     {
+        if (string.IsNullOrWhiteSpace(activeProjectPath) || !Directory.Exists(activeProjectPath))
+            return (false, "Abre o crea primero un proyecto HUD válido.");
+
         if (!Directory.Exists(tf2CustomDir))
             return (false, $"No se encontró tf/custom en '{tf2CustomDir}'.");
 

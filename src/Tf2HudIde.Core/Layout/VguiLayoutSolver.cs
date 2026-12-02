@@ -27,7 +27,15 @@ public sealed record SolvedControlBox(
     bool IsInheritedFromBase,
     int SourceLine,
     IReadOnlyList<SolvedControlBox> Children,
-    string? SourceFilePath = null
+    string? SourceFilePath = null,
+    string? BorderName = null,
+    string? TeamBgRed = null,
+    string? TeamBgBlue = null,
+    int TextInsetX = 0,
+    int TextInsetY = 0,
+    bool PaintBackground = true,
+    double ParentOffsetX = 0,
+    double ParentOffsetY = 0
 );
 
 public sealed class VguiLayoutSolver
@@ -67,6 +75,24 @@ public sealed class VguiLayoutSolver
         double vw = GetVirtualWidth(aspectRatio);
         var combined = new List<SolvedControlBox>();
 
+        // Resolve CMainTargetID container position from hudlayout.res so targetid.res renders in-game below crosshair
+        double targetContainerW = 252.0;
+        double targetOffsetX = vw / 2.0 - 126.0;
+        double targetOffsetY = 280.0;
+        var layoutPath = Path.Combine(hudRoot, "scripts", "hudlayout.res");
+        if (File.Exists(layoutPath))
+        {
+            var layoutDoc = VdfParser.ParseFile(layoutPath);
+            var targetContainer = layoutDoc.PrimarySection?.FindSection("CMainTargetID");
+            if (targetContainer != null)
+            {
+                targetContainerW = ResolveAxisSize(targetContainer.GetValue("wide", minmode, platform), vw, 252);
+                double th = ResolveAxisSize(targetContainer.GetValue("tall", minmode, platform), VirtualHeight, 28);
+                targetOffsetX = ResolveAxisPos(targetContainer.GetValue("xpos", minmode, platform), vw, targetContainerW, targetOffsetX);
+                targetOffsetY = ResolveAxisPos(targetContainer.GetValue("ypos", minmode, platform), VirtualHeight, th, targetOffsetY);
+            }
+        }
+
         foreach (var rel in files)
         {
             var full = Path.Combine(hudRoot, rel.Replace('/', Path.DirectorySeparatorChar));
@@ -75,11 +101,17 @@ public sealed class VguiLayoutSolver
             var solved = SolveDocument(hudRoot, doc, aspectRatio, minmode, platform);
             bool isDamageFile = rel.EndsWith("huddamageaccount.res", StringComparison.OrdinalIgnoreCase);
             bool isLayoutFile = rel.EndsWith("hudlayout.res", StringComparison.OrdinalIgnoreCase);
+            bool isTargetFile = rel.EndsWith("targetid.res", StringComparison.OrdinalIgnoreCase);
 
             foreach (var box in solved)
             {
                 if (isLayoutFile)
                 {
+                    if (box.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase))
+                    {
+                        combined.Add(box);
+                        continue;
+                    }
                     if (!box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
                         continue;
                     // Compact visual band anchored to HudDeathNotice's right edge (RightJustify 1), preserving X moves in both directions
@@ -99,16 +131,84 @@ public sealed class VguiLayoutSolver
 
                 bool isContainer = box.Width >= vw * 0.9 && box.Height >= 440;
                 if (isContainer || !box.Visible || box.Alpha == 0) continue;
-                if (box.X < -200 || box.Y < -200 || box.X > vw + 200 || box.Y > VirtualHeight + 200) continue;
+
+                var adj = isTargetFile
+                    ? box with
+                    {
+                        X = box.X + targetOffsetX,
+                        Y = box.Y + targetOffsetY,
+                        Width = Math.Min(box.Width, Math.Max(20, targetContainerW - Math.Max(0, box.X))),
+                        ParentOffsetX = targetOffsetX,
+                        ParentOffsetY = targetOffsetY
+                    }
+                    : box;
+
+                if (adj.X < -200 || adj.Y < -200 || adj.X > vw + 200 || adj.Y > VirtualHeight + 200) continue;
                 // Avoid stacking weapon-specific AmmoNoClip, Vaccinator charges, or center Crosshair overlays in full HUD view
-                if (box.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
-                    box.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
-                    box.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase)) continue;
-                combined.Add(box);
+                if (adj.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
+                    adj.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
+                    adj.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase)) continue;
+                combined.Add(adj);
             }
         }
 
-        return combined;
+        return [.. combined.OrderBy(b => b.ZPos)];
+    }
+
+    /// <summary>
+    /// Filters a single <c>.res</c> document for beginner-friendly Basic Mode so unrelated engine
+    /// panels (for example, 60+ panels inside <c>scripts/hudlayout.res</c> when editing Killfeed)
+    /// do not bury the canvas.
+    /// </summary>
+    public static List<SolvedControlBox> FilterForBasicZone(
+        IReadOnlyList<SolvedControlBox> boxes,
+        string? relativeFilePath,
+        double aspectRatio = 16.0 / 9.0)
+    {
+        var rel = (relativeFilePath ?? string.Empty).Replace('\\', '/');
+        double vw = GetVirtualWidth(aspectRatio);
+
+        if (rel.Equals("scripts/hudlayout.res", StringComparison.OrdinalIgnoreCase))
+        {
+            var killfeed = new List<SolvedControlBox>();
+            foreach (var box in boxes)
+            {
+                bool isCustom = box.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase);
+                if (box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
+                {
+                    double compactW = Math.Min(box.Width, 240);
+                    double compactX = box.X + box.Width - compactW;
+                    killfeed.Add(box with { X = compactX, Width = compactW, Height = Math.Min(box.Height, 74) });
+                }
+                else if (isCustom)
+                {
+                    killfeed.Add(box);
+                }
+            }
+            return killfeed;
+        }
+
+        var filtered = new List<SolvedControlBox>();
+        foreach (var box in boxes)
+        {
+            bool isCustom = box.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase);
+            if (!isCustom)
+            {
+                bool isFullTransparentContainer = box.Width >= vw * 0.85 && box.Height >= 400 &&
+                    string.IsNullOrWhiteSpace(box.FillColorRaw) && string.IsNullOrWhiteSpace(box.BgColorRaw);
+                if (isFullTransparentContainer) continue;
+                if (!box.Visible || box.Alpha == 0) continue;
+                if (box.X < -200 || box.Y < -200 || box.X > vw + 200 || box.Y > VirtualHeight + 200) continue;
+                if (box.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
+                    box.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
+                    box.SectionKey.Equals("Crosshair2", StringComparison.OrdinalIgnoreCase) ||
+                    box.SectionKey.Equals("Crosshair3", StringComparison.OrdinalIgnoreCase))
+                    continue;
+            }
+            filtered.Add(box);
+        }
+
+        return [.. filtered.OrderBy(b => b.ZPos)];
     }
 
     /// <summary>
@@ -356,6 +456,10 @@ public sealed class VguiLayoutSolver
                 ? SolveSectionChildren(sec, Math.Max(1, item.W), Math.Max(1, item.H), minmode, platform, inheritedKeys, sourceFilePath)
                 : [];
 
+            var paintBgRaw = sec.GetValue("paintbackground", minmode, platform);
+            bool paintBg = string.IsNullOrWhiteSpace(paintBgRaw) || paintBgRaw == "1" ||
+                           paintBgRaw.Equals("true", StringComparison.OrdinalIgnoreCase);
+
             result.Add(new SolvedControlBox(
                 item.SectionKey,
                 item.FieldName,
@@ -369,8 +473,12 @@ public sealed class VguiLayoutSolver
                 item.Enabled,
                 item.Alpha,
                 sec.GetValue("fillcolor", minmode, platform),
-                sec.GetValue("fgcolor", minmode, platform) ?? sec.GetValue("defaultFgColor_override", minmode, platform),
-                sec.GetValue("bgcolor", minmode, platform) ?? sec.GetValue("defaultBgColor_override", minmode, platform),
+                sec.GetValue("fgcolor_override", minmode, platform)
+                    ?? sec.GetValue("fgcolor", minmode, platform)
+                    ?? sec.GetValue("defaultFgColor_override", minmode, platform),
+                sec.GetValue("bgcolor_override", minmode, platform)
+                    ?? sec.GetValue("bgcolor", minmode, platform)
+                    ?? sec.GetValue("defaultBgColor_override", minmode, platform),
                 sec.GetValue("labelText", minmode, platform),
                 sec.GetValue("font", minmode, platform),
                 sec.GetValue("textAlignment", minmode, platform),
@@ -379,7 +487,13 @@ public sealed class VguiLayoutSolver
                 item.IsInherited,
                 sec.Line,
                 children,
-                sourceFilePath));
+                sourceFilePath,
+                sec.GetValue("border", minmode, platform),
+                sec.GetValue("teambg_2", minmode, platform),
+                sec.GetValue("teambg_3", minmode, platform),
+                (int)ParseDouble(sec.GetValue("textinsetx", minmode, platform) ?? "0", 0),
+                (int)ParseDouble(sec.GetValue("textinsety", minmode, platform) ?? "0", 0),
+                paintBg));
         }
 
         return result;

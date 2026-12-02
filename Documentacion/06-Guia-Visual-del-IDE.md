@@ -24,10 +24,14 @@ Permite definir el **Nombre del HUD** (actualizando `info.vdf`), elegir carpeta 
 
 ![Modo Visual Básico](imagenes/07-modo-basico-visual.png)
 
-Pensado para diseñar sin ver código ni botones técnicos:
-- Arranca en **Todo el HUD** (Salud, Munición, Über y TargetID juntos) con valores simulados (**Mock**) por defecto.
+Pensado para diseñar sin ver código ni ruido técnico:
+- Arranca en **Todo el HUD** (Salud, Munición, Über, Daño, Killfeed y TargetID juntos) con valores simulados (**Mock**) por defecto, resaltando siempre la píldora azul en la zona activa (`Todo el HUD`, `Salud`, `Munición`, `Über`, `Daño`, `Killfeed`, `TargetID`, `Scoreboard`, `Menú`). Al cambiar a una zona como `Killfeed`, el motor filtra automáticamente paneles ajenos del motor para mostrar únicamente la zona real editable.
 - Al mover un elemento, **sus sombras y fondos vinculados se mueven en grupo** conservando su desfase, se auto-guardan en disco y aparece el banner verde de confirmación arriba.
-- Panel izquierdo simplificado con **1 Mira (`.vtf` + slider)**, **Viewmodels Transparentes** y **6 colores esenciales** con selector visual directo; Inspector derecho con **Posición Rápida** (6 botones) y **Tamaño (Caja + Fuente)**.
+- **Barra del lienzo compacta (`Escena ▾` + `▶ Simular` + `⚙ Animación ▾`):** un solo renglón limpio con menús desplegables para estado del jugador, equipo (`RED`/`BLU`), fondos reales VPK (`pl_upward`, `cp_badlands`), `+ Mira Centro` y animaciones en vivo.
+- **Paneles izquierdos modularizados:**
+  - **Diseño y Estilo (`Paletas` | `Colores` | `Zonas`):** paletas 1-clic, importación `.ttf`/`.json`, 6 colores esenciales en Modo Básico, presets de Scoreboard/Menú y conversor `PNG/JPG → VTF`.
+  - **`+ Agregar`:** botón dedicado en la Activity Bar para crear cajas decorativas, etiquetas de texto libre y barras de color con 1 clic (editables en texto/color/posición y eliminables desde el Inspector), junto con Mira (`Crosshair`) y Viewmodels Transparentes.
+  - **TF2 y Audio (`Juego` | `Sonidos` | `Rutas`):** vincular en `tf/custom`, recargar HUD, gestor de Hitsounds/Killsounds `.WAV` y rutas locales sin ruido técnico en Modo Básico.
 
 ---
 

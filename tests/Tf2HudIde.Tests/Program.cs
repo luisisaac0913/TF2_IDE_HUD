@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Tf2HudIde.Core.Ai;
 using Tf2HudIde.Core.Assets;
+using Tf2HudIde.Core.Bridge;
 using Tf2HudIde.Core.Editing;
 using Tf2HudIde.Core.Layout;
 using Tf2HudIde.Core.Packaging;
@@ -33,6 +34,8 @@ internal static class Program
         RunSuite("HudGroupingAndCompositeTests (Shadow group move, font+box scale, composite HUD)", () => TestHudGroupingAndComposite(templateRoot));
         RunSuite("StudioV3AndAiActionsTests (Palettes, .ttf fonts, single restore, overlaps, AI BYOK)", () => TestStudioV3AndAiActions(templateRoot));
         RunSuite("LauncherAndUpdaterTests (CLI launch options, GitHub commits/releases, HUD git init)", () => TestLauncherAndUpdater(templateRoot));
+        RunSuite("Tf2FidelityAndAssetsTests (VPK reader, VTF encoder, Anim sim, Scoreboard/Menu presets, WAV)", () => TestTf2FidelityAndAssets(templateRoot));
+        RunSuite("WhatIfAdversarialTests (Edge cases, corrupt inputs, empty workspace, security & recovery)", () => TestWhatIfAdversarial(templateRoot));
 
         Console.WriteLine();
         Console.WriteLine($"TOTAL: {_passed} passed, {_failed} failed.");
@@ -489,9 +492,11 @@ internal static class Program
         Assert(stNew.CheckedSuccessfully && stNew.IsUpdateAvailable && stNew.RemoteVersionLabel == "1122334",
             "Detected available remote GitHub commit update");
 
-        var stSame = GitHubUpdaterService.ParseCommitResponse(commitJson, "11223344556677889900aabbccddeeff", UpdateSourceMode.SourceGitBuild);
-        Assert(stSame.CheckedSuccessfully && !stSame.IsUpdateAvailable,
-            "Reported up-to-date when local SHA matches remote SHA");
+        var stSame = GitHubUpdaterService.ParseCommitResponse(commitJson, "11223344556677889900aabbccddeeff", UpdateSourceMode.SourceGitBuild, "feat/test");
+        Assert(stSame.CheckedSuccessfully && !stSame.IsUpdateAvailable && stSame.SummaryMessage.Contains("feat/test", StringComparison.Ordinal),
+            "Reported up-to-date on active branch when local SHA matches remote SHA");
+        Assert(!string.IsNullOrWhiteSpace(GitHubUpdaterService.GetCurrentBranch(Path.GetFullPath(Path.Combine(root, "..", "..")))),
+            "Resolved current active Git branch cleanly");
 
         var relJson = "{\"tag_name\":\"v3.2.0\",\"assets\":[{\"name\":\"Tf2HudStudio-v3.2.0.zip\",\"browser_download_url\":\"https://example.com/studio.zip\"}]}";
         var stRel = GitHubUpdaterService.ParseReleaseResponse(relJson, "3.1.0", UpdateSourceMode.ReleaseZip);
@@ -550,6 +555,316 @@ internal static class Program
         using var handoff = SingleAppInstanceGuard.TryAcquire(TimeSpan.FromSeconds(3), testMutex);
         Assert(handoff != null, "Handoff acquired shared mutex cleanly after previous instance released it");
         holderTask.Wait(TimeSpan.FromSeconds(5));
+    }
+
+    private static void TestTf2FidelityAndAssets(string root)
+    {
+        // 1. VtfEncoder -> VtfDecoder lossless BGRA8888 round-trip + VMT generation
+        Assert(VtfEncoder.NearestPowerOfTwoClamped(1920, 1024) == 1024, "Clamped 1920px to 1024 power-of-two");
+        Assert(VtfEncoder.NearestPowerOfTwoClamped(500, 1024) == 512, "Snapped 500px to 512 power-of-two");
+
+        int w = 64, h = 32;
+        var srcPixels = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++)
+        {
+            srcPixels[i * 4 + 0] = (byte)(i % 256); // B
+            srcPixels[i * 4 + 1] = (byte)((i * 3) % 256); // G
+            srcPixels[i * 4 + 2] = 210; // R
+            srcPixels[i * 4 + 3] = 255; // A
+        }
+        var encodedVtf = VtfEncoder.EncodeBgra8888(w, h, srcPixels);
+        var decodedVtf = VtfDecoder.Decode(encodedVtf);
+        Assert(decodedVtf != null && decodedVtf.Width == w && decodedVtf.Height == h &&
+               decodedVtf.Bgra32Pixels[0] == srcPixels[0] && decodedVtf.Bgra32Pixels[2] == 210,
+            "VtfEncoder -> VtfDecoder round-trip preserved BGRA8888 pixels");
+
+        var vmt = VtfEncoder.GenerateUnlitVmt("materials/console/custom_bg.vtf");
+        Assert(vmt.Contains("\"$basetexture\"", StringComparison.Ordinal) && vmt.Contains("console/custom_bg", StringComparison.Ordinal),
+            "Generated valid UnlitGeneric .VMT");
+
+        // 2. VPK Archive Reader against TF2 installation (if present locally)
+        if (VpkArchiveReader.IsValidTf2Dir(VpkArchiveReader.DefaultTf2Dir))
+        {
+            var upwardImg = VpkArchiveReader.TryLoadTf2Backdrop(VpkArchiveReader.DefaultTf2Dir, "MapUpward", out _);
+            Assert(upwardImg != null && upwardImg.Width >= 256 && upwardImg.Height >= 256,
+                "Extracted & decoded real pl_upward backdrop from TF2 VPK");
+
+            var badlandsImg = VpkArchiveReader.TryLoadTf2Backdrop(VpkArchiveReader.DefaultTf2Dir, "MapBadlands", out _);
+            Assert(badlandsImg != null && badlandsImg.Width >= 128,
+                "Extracted & decoded real cp_badlands backdrop from TF2 VPK");
+        }
+
+        // 3. HudAnimationSimulator evaluation & lossless update
+        var animDoc = HudAnimationsParser.ParseFile(Path.Combine(root, "scripts", "toonhudanimations.txt"));
+        var scheme = SchemeIndexer.Build(root);
+        var dyingFrame = HudAnimationSimulator.Evaluate(animDoc, scheme, "HudHealthDyingPulse", 0.25, (255, 60, 60, 255));
+        Assert(dyingFrame.FgColorOverrides.ContainsKey("PlayerStatusHealthValue") &&
+               dyingFrame.AlphaOverrides.ContainsKey("PlayerStatusHealthBonusImage"),
+            "Evaluated live FgColor and Alpha keyframes for HudHealthDyingPulse");
+
+        var uberFrame = HudAnimationSimulator.Evaluate(animDoc, scheme, "HudMedicChargedBlink", 0.45);
+        var (uberPrimaryColor, _) = HudAnimationSimulator.ReadPrimaryVisualSettings(animDoc, "HudMedicChargedBlink");
+        var hitFrame = HudAnimationSimulator.Evaluate(animDoc, scheme, "Hitmarker", 0.1);
+        Assert(uberFrame.FgColorOverrides.ContainsKey("ChargeLabel") &&
+               uberPrimaryColor.Equals("G_Heal", StringComparison.OrdinalIgnoreCase) &&
+               hitFrame.AlphaOverrides.TryGetValue("Hitmarker", out double hmAlpha) && hmAlpha > 0,
+            "Evaluated Über 100% (G_Heal) and Hitmarker visible alpha fade");
+
+        var composite = VguiLayoutSolver.SolveCompositeHud(root);
+        var targetBg = composite.FirstOrDefault(b => b.SectionKey.Equals("TargetIDBG", StringComparison.OrdinalIgnoreCase));
+        var targetName = composite.FirstOrDefault(b => b.SectionKey.Equals("TargetNameLabel", StringComparison.OrdinalIgnoreCase));
+        Assert(targetBg != null && targetBg.Y >= 200 && targetBg.ParentOffsetY >= 200 &&
+               targetName != null && targetName.Width <= 252,
+            "Positioned TargetID below crosshair via CMainTargetID offset and clamped label width");
+
+        // 4. Scoreboard & MainMenu presets + VTF write + WAV deployer in temp HUD workspace
+        var tempDir = Path.Combine(Path.GetTempPath(), "tf2fid_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var mgr = new HudProjectManager(tempDir);
+            var dest = Path.Combine(tempDir, "FidHud");
+            var (ok, _, _) = mgr.CreateNewHudProject(root, dest, "FidHud", HudEditorMode.BasicVisual);
+            Assert(ok, "Created temp HUD for fidelity tests");
+
+            var (vtfPath, vmtPath, hudRef) = VtfEncoder.WriteTextureAndMaterial(dest, "console", "My Custom BG!", w, h, srcPixels);
+            Assert(File.Exists(vtfPath) && File.Exists(vmtPath) && hudRef == "../console/my_custom_bg",
+                "Wrote custom .vtf + .vmt inside HUD materials/console/");
+
+            bool blockedTraversal = false;
+            try { VtfEncoder.WriteTextureAndMaterial(dest, "../../outside", "bad", w, h, srcPixels); }
+            catch (InvalidOperationException) { blockedTraversal = true; }
+            Assert(blockedTraversal, "Blocked path traversal in VtfEncoder materialsSubFolder");
+            Assert(VtfEncoder.ApplyMainMenuBackground(dest, hudRef), "Linked custom VTF to mainmenuoverride.res Background");
+
+            var (sbOk, _) = HudZonePresetsService.ApplyScoreboardPreset(dest, ScoreboardPresetKind.Comp6v6);
+            Assert(sbOk && HudZonePresetsService.SetScoreboardOpacity(dest, 180), "Applied Scoreboard 6v6 preset & opacity");
+
+            var (menuOk, _) = HudZonePresetsService.ApplyMainMenuPreset(dest, MainMenuPresetKind.CustomBackgroundActive);
+            Assert(menuOk && HudZonePresetsService.SetMainMenuOverlayOpacity(dest, 85), "Applied MainMenu preset & overlay opacity");
+
+            var animPath = Path.Combine(dest, "scripts", "toonhudanimations.txt");
+            Assert(HudAnimationSimulator.UpdateEventColorAndSpeed(animPath, "HudHealthDyingPulse", "255 90 90 255", 1.5),
+                "Saved edited animation color & speed losslessly");
+
+            // 5. WAV validator & Hitsound/Killsound deployer
+            Assert(!Tf2SoundDeployer.ValidateWavBytes([1, 2, 3, 4]).IsValidWav, "Rejected invalid non-WAV payload");
+
+            var validWav = BuildMinimalPcmWavBytes(sampleRate: 44100, bitsPerSample: 16, channels: 1, samples: 4410);
+            var wavVal = Tf2SoundDeployer.ValidateWavBytes(validWav);
+            Assert(wavVal.IsValidWav && wavVal.IsTf2Safe && wavVal.SampleRate == 44100,
+                "Validated 16-bit 44100Hz PCM WAV for TF2");
+
+            var srcWav = Path.Combine(tempDir, "ding.wav");
+            File.WriteAllBytes(srcWav, validWav);
+            var (instOk, _, _) = Tf2SoundDeployer.InstallSound(dest, srcWav, Tf2SoundSlot.Hitsound);
+            Assert(instOk && File.Exists(Tf2SoundDeployer.GetSlotAbsolutePath(dest, Tf2SoundSlot.Hitsound)),
+                "Deployed hitsound.wav to sound/ui/hitsound.wav");
+            Assert(Tf2SoundDeployer.RemoveSound(dest, Tf2SoundSlot.Hitsound), "Removed hitsound.wav cleanly");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                foreach (var f in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static byte[] BuildMinimalPcmWavBytes(int sampleRate, short bitsPerSample, short channels, int samples)
+    {
+        int dataSize = samples * channels * (bitsPerSample / 8);
+        var buf = new byte[44 + dataSize];
+        System.Text.Encoding.ASCII.GetBytes("RIFF", buf.AsSpan(0, 4));
+        BitConverter.TryWriteBytes(buf.AsSpan(4, 4), 36 + dataSize);
+        System.Text.Encoding.ASCII.GetBytes("WAVE", buf.AsSpan(8, 4));
+        System.Text.Encoding.ASCII.GetBytes("fmt ", buf.AsSpan(12, 4));
+        BitConverter.TryWriteBytes(buf.AsSpan(16, 4), 16);
+        BitConverter.TryWriteBytes(buf.AsSpan(20, 2), (short)1); // PCM
+        BitConverter.TryWriteBytes(buf.AsSpan(22, 2), channels);
+        BitConverter.TryWriteBytes(buf.AsSpan(24, 4), sampleRate);
+        BitConverter.TryWriteBytes(buf.AsSpan(28, 4), sampleRate * channels * (bitsPerSample / 8));
+        BitConverter.TryWriteBytes(buf.AsSpan(32, 2), (short)(channels * (bitsPerSample / 8)));
+        BitConverter.TryWriteBytes(buf.AsSpan(34, 2), bitsPerSample);
+        System.Text.Encoding.ASCII.GetBytes("data", buf.AsSpan(36, 4));
+        BitConverter.TryWriteBytes(buf.AsSpan(40, 4), dataSize);
+        return buf;
+    }
+
+    private static void TestWhatIfAdversarial(string root)
+    {
+        // 1. CLI malformed args
+        var badCli = EditorLaunchOptions.Parse(["--project", "--mode", "InvalidMode", "--render-guide"]);
+        Assert(badCli.ExplicitMode == null && !string.IsNullOrEmpty(badCli.RenderGuideOutDir),
+            "Malformed CLI flags parsed safely without throwing");
+
+        // 2. Empty/corrupt VDF & circular #base
+        var emptyDoc = VdfParser.Parse(string.Empty, "empty.res");
+        Assert(emptyDoc.PrimarySection == null, "Empty VDF handled cleanly");
+        var brokenDoc = VdfParser.Parse("\"Root\" { \"Child\" { \"k\" \"v\"", "broken.res");
+        Assert(brokenDoc.Diagnostics.Count > 0, "Unclosed VDF braces emit diagnostic without crash");
+
+        var circDir = Path.Combine(Path.GetTempPath(), "tf2circ_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            Directory.CreateDirectory(circDir);
+            var aPath = Path.Combine(circDir, "a.res");
+            var bPath = Path.Combine(circDir, "b.res");
+            File.WriteAllText(aPath, "#base \"b.res\"\n\"A\" { \"Box\" { \"xpos\" \"10\" \"wide\" \"40\" \"tall\" \"20\" \"visible\" \"1\" } }\n");
+            File.WriteAllText(bPath, "#base \"a.res\"\n\"B\" {}\n");
+            var circSolved = VguiLayoutSolver.SolveDocument(circDir, VdfParser.ParseFile(aPath));
+            Assert(circSolved.Count >= 1, "Circular #base detected without infinite recursion");
+        }
+        finally
+        {
+            if (Directory.Exists(circDir)) Directory.Delete(circDir, recursive: true);
+        }
+
+        // 3. Invalid VGUI axis expressions
+        Assert(Math.Abs(VguiLayoutSolver.ResolveAxisSize("not-a-num", 853, 60) - 60) < 0.01, "Invalid wide falls back cleanly");
+        Assert(!double.IsNaN(VguiLayoutSolver.ResolveAxisPos("cs-0.5", 853, 40, 0)), "Anchored cs-0.5 returns finite value");
+
+        // 4. Corrupt VPK & VTF binaries
+        var corruptFile = Path.Combine(Path.GetTempPath(), "tf2bad_" + Guid.NewGuid().ToString("N")[..8] + ".bin");
+        try
+        {
+            File.WriteAllBytes(corruptFile, [0x4E, 0x4F, 0x54, 0x56, 0x01]);
+            Assert(VpkArchiveReader.ExtractEntryBytes(corruptFile, "materials/x.vtf") == null, "Rejected corrupt VPK cleanly");
+            Assert(VtfDecoder.Decode([1, 2, 3]) == null, "Rejected truncated VTF cleanly");
+            var badFormatVtf = VtfEncoder.EncodeBgra8888(4, 4, new byte[64]);
+            BitConverter.TryWriteBytes(badFormatVtf.AsSpan(52, 4), 999);
+            Assert(VtfDecoder.Decode(badFormatVtf) == null, "Rejected unknown VTF pixel format cleanly");
+
+            bool threwEncode = false;
+            try { VtfEncoder.EncodeBgra8888(0, 16, new byte[64]); } catch (ArgumentOutOfRangeException) { threwEncode = true; }
+            Assert(threwEncode, "VtfEncoder validates zero/invalid dimensions");
+        }
+        finally
+        {
+            if (File.Exists(corruptFile)) File.Delete(corruptFile);
+        }
+
+        // 5. WAV extra chunks & 48kHz warning
+        var wav48 = BuildMinimalPcmWavBytes(48000, 16, 1, 480);
+        var val48 = Tf2SoundDeployer.ValidateWavBytes(wav48);
+        Assert(val48.IsValidWav && !val48.IsTf2Safe, "Flagged 48kHz WAV with TF2 warning cleanly");
+
+        // 6. Reserved HUD names & template overwrite guard
+        Assert(HudProjectManager.SanitizeHudName("CON") == "CON_hud", "Renamed Windows reserved CON device name");
+        Assert(HudProjectManager.SanitizeHudName("..") == string.Empty, "Stripped dot-dot HUD name");
+
+        var mgrTpl = new HudProjectManager(Path.GetTempPath());
+        var (tplBlocked, _, _) = mgrTpl.CreateNewHudProject(root, root, "HackTpl", HudEditorMode.BasicVisual);
+        Assert(!tplBlocked, "Prevented overwriting read-only templateRoot when creating HUD");
+
+        // 7. Empty workspace deploy guard (--empty)
+        var emptyInspect = Tf2CustomDeployer.InspectLink(Path.GetTempPath(), "dev", string.Empty);
+        var (emptyJuncOk, _) = Tf2CustomDeployer.CreateJunction(Path.GetTempPath(), "dev", string.Empty);
+        Assert(!emptyInspect.IsLinked && !emptyJuncOk, "Deployer safely handles empty activeProjectPath (--empty)");
+
+        // 8. Updater HTTP 500 & ReleaseZip failure safety (no crash)
+        using var errHttp = new HttpClient(new FakeErrorHttpHandler());
+        var chkErr = GitHubUpdaterService.CheckForUpdatesAsync(Path.GetTempPath(), errHttp).GetAwaiter().GetResult();
+        Assert(!chkErr.CheckedSuccessfully, "CheckForUpdatesAsync returns graceful failure on HTTP 500");
+
+        var zipErr = GitHubUpdaterService.ApplyUpdateAsync(
+            Path.GetTempPath(),
+            new GitHubUpdateStatus(true, true, UpdateSourceMode.ReleaseZip, "1.0", "2.0", "upd", "https://example.invalid/bad.zip"),
+            null,
+            errHttp).GetAwaiter().GetResult();
+        Assert(!zipErr.Success, "ApplyUpdateAsync ReleaseZip catches HTTP/ZIP exceptions cleanly without crashing");
+
+        // 9. Animation simulator extreme inputs + AI newline injection sanitization + missing preset target + ZIP excludes .git
+        var animDoc = HudAnimationsParser.ParseFile(Path.Combine(root, "scripts", "toonhudanimations.txt"));
+        var emptyAnim = HudAnimationSimulator.Evaluate(animDoc, null, "NoSuchEvent", 99999.0);
+        Assert(emptyAnim.FgColorOverrides.Count == 0, "Missing animation event handled gracefully at large t");
+
+        var (missingSbOk, _) = HudZonePresetsService.ApplyScoreboardPreset(Path.GetTempPath(), ScoreboardPresetKind.Comp6v6);
+        Assert(!missingSbOk, "Scoreboard preset returns false cleanly when files are missing");
+
+        var tempHud = Path.Combine(Path.GetTempPath(), "tf2whatif_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var dest = Path.Combine(tempHud, "AdvHud");
+            var mgr = new HudProjectManager(tempHud);
+            var (created, _, _) = mgr.CreateNewHudProject(root, dest, "AdvHud", HudEditorMode.AdvancedCode);
+            Assert(created, "Created HUD for What-If AI & ZIP checks");
+
+            if (HudProjectManager.FindGitExecutable() != null)
+            {
+                var (gitOk, _) = HudProjectManager.InitializeLocalGitRepo(dest);
+                Assert(gitOk, "InitializeLocalGitRepo succeeds reliably (even without global git author config)");
+            }
+
+            // AI newline injection attempt must not inject new VDF lines
+            var aiRes = AiHudActionExecutor.ExecuteActions(dest,
+            [
+                new AiProposedAction("set_control_property", TargetFile: "resource/ui/huddamageaccount.res",
+                    ControlKey: "DamageAccountValue", PropertyKey: "fgcolor", PropertyValue: "G_Hit\"\n\"Injected\" \"1"),
+                new AiProposedAction("scale_group", TargetFile: "resource/ui/hudplayerhealth.res",
+                    ControlKey: "G_PlayerStatusHealthValue", ScaleRatio: double.NaN)
+            ]);
+            var dmgText = File.ReadAllText(Path.Combine(dest, "resource", "ui", "huddamageaccount.res"));
+            Assert(aiRes.AppliedCount == 1 && !dmgText.Contains("\"Injected\"", StringComparison.Ordinal),
+                "Sanitized AI newline injection and skipped NaN scaleRatio");
+
+            // Export ZIP excludes .git directory
+            var zipOut = Path.Combine(tempHud, "out.zip");
+            var (zOk, _, _) = HudExporter.ExportToZip(dest, zipOut);
+            using var za = System.IO.Compression.ZipFile.OpenRead(zipOut);
+            Assert(zOk && !za.Entries.Any(e => e.FullName.Contains("/.git/", StringComparison.OrdinalIgnoreCase)),
+                "ExportToZip omits internal .git/ folder from distributable HUD archive");
+
+            // 10. Basic zone filter (no 60-panel clutter on Killfeed) + Custom visual elements CRUD
+            var layoutPath = Path.Combine(dest, "scripts", "hudlayout.res");
+            var rawLayoutBoxes = VguiLayoutSolver.SolveDocument(dest, VdfParser.ParseFile(layoutPath));
+            var cleanKillfeed = VguiLayoutSolver.FilterForBasicZone(rawLayoutBoxes, "scripts/hudlayout.res");
+            Assert(rawLayoutBoxes.Count > 20 && cleanKillfeed.Count == 1 && cleanKillfeed[0].SectionKey == "HudDeathNotice",
+                "FilterForBasicZone isolated HudDeathNotice from 60+ hudlayout panels");
+
+            var (boxOk, boxKey, _) = HudCustomElementsService.AddCustomBox(layoutPath);
+            var (lblOk, lblKey, _) = HudCustomElementsService.AddCustomLabel(layoutPath, "Mi \"Tag\"\nLine2");
+            var (barOk, barKey, _) = HudCustomElementsService.AddCustomAccentBar(layoutPath);
+            Assert(boxOk && lblOk && barOk &&
+                   HudCustomElementsService.IsCustomElementKey(boxKey) &&
+                   HudControlGrouping.GetFriendlyName(boxKey, boxKey).Contains("Caja Decorativa", StringComparison.Ordinal),
+                "Created CustomBox, CustomLabel (sanitized), and CustomBar cleanly");
+
+            Assert(HudCustomElementsService.UpdateCustomLabelText(layoutPath, lblKey, "Nuevo Título"),
+                "Updated CustomLabel text");
+            var cleanWithCustom = VguiLayoutSolver.FilterForBasicZone(
+                VguiLayoutSolver.SolveDocument(dest, VdfParser.ParseFile(layoutPath)),
+                "scripts/hudlayout.res");
+            Assert(cleanWithCustom.Count == 4 && cleanWithCustom.Any(b => b.SectionKey == lblKey && b.LabelText == "Nuevo Título"),
+                "Custom elements preserved in Basic Killfeed zone and text updated");
+
+            var compositeWithCustom = VguiLayoutSolver.SolveCompositeHud(dest);
+            Assert(compositeWithCustom.Any(b => b.SectionKey == boxKey) && compositeWithCustom.Any(b => b.SectionKey == barKey),
+                "Custom elements rendered in Todo el HUD composite view");
+
+            Assert(HudCustomElementsService.RemoveElement(layoutPath, boxKey) &&
+                   !HudCustomElementsService.RemoveElement(layoutPath, "HudDeathNotice"),
+                "Removed custom element and protected native HudDeathNotice from deletion");
+        }
+        finally
+        {
+            if (Directory.Exists(tempHud))
+            {
+                foreach (var f in Directory.GetFiles(tempHud, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(tempHud, recursive: true);
+            }
+        }
+    }
+
+    private sealed class FakeErrorHttpHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError)
+            {
+                Content = new StringContent("{\"message\":\"internal error\"}")
+            });
     }
 
     private sealed class FakeGeminiFallbackHandler : HttpMessageHandler

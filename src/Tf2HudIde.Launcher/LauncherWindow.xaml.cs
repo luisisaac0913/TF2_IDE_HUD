@@ -304,6 +304,12 @@ public partial class LauncherWindow : Window
             var sha = GitHubUpdaterService.GetLocalCommitHash(_ideRoot);
             if (!string.IsNullOrWhiteSpace(sha) && sha.Length >= 7)
                 LocalVersionText.Text = $"Git · {sha[..7]}";
+
+            var app = Application.Current as App;
+            app?.ReleaseSingleInstanceLock();
+            GitHubUpdaterService.ScheduleLauncherRebuildAndRestart(_ideRoot, Environment.ProcessId, _lastUpdateStatus.Mode);
+            Application.Current.Shutdown(0);
+            return;
         }
         else
         {
@@ -386,7 +392,12 @@ public partial class LauncherWindow : Window
         LaunchEditor(new EditorLaunchOptions(project.Path, project.Mode, false, false, autoLinkName, null));
     }
 
-    private void RecentFilterBox_TextChanged(object sender, TextChangedEventArgs e) => RenderRecentProjects();
+    private void RecentFilterBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (RecentFilterPlaceholder != null)
+            RecentFilterPlaceholder.Visibility = string.IsNullOrEmpty(RecentFilterBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        RenderRecentProjects();
+    }
     private void OpenWizard_Click(object sender, RoutedEventArgs e) => ShowWizard();
     private void BackToHub_Click(object sender, RoutedEventArgs e) => ShowHub();
 

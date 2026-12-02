@@ -13,6 +13,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Tf2HudIde.App.Controls;
 using Tf2HudIde.Core.Ai;
+using Tf2HudIde.Core.Assets;
 using Tf2HudIde.Core.Bridge;
 using Tf2HudIde.Core.Editing;
 using Tf2HudIde.Core.Layout;
@@ -82,6 +83,11 @@ public partial class MainWindow : Window
     private readonly Tf2NetConClient _netCon = new();
     private readonly DocumentUndoStack _undoStack = new();
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2.6) };
+    private readonly DispatcherTimer _animSimTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly MediaPlayer _wavPlayer = new();
+    private double _animSimElapsed;
+    private string? _animPreviewColorRgba;
+    private HudAnimationsDocument? _simAnimDoc;
     private string _ideRoot = string.Empty;
     private string _baseTemplateRoot = string.Empty;
     private string _activeProjectRoot = string.Empty;
@@ -106,6 +112,8 @@ public partial class MainWindow : Window
     private bool _isCompositeHudView;
     private bool _isAiChatOpen;
     private bool _isHandingOff;
+    private string _activeDesignSubTab = "Palettes";
+    private string _activeDeploySubTab = "Game";
 
     public MainWindow() : this(new EditorLaunchOptions(null, null, true, false, null, null))
     {
@@ -146,11 +154,31 @@ public partial class MainWindow : Window
         });
         _netCon.LogReceived += line => Dispatcher.Invoke(() => AppendNetConLog(line));
         _toastTimer.Tick += (_, _) => HideToast();
+        _animSimTimer.Tick += AnimSimTimer_Tick;
+
+        SimAnimEventCombo.ItemsSource = HudAnimationSimulator.SupportedEvents
+            .Select(e => e.DisplayName).ToList();
+        SimAnimEventCombo.SelectedIndex = 0;
+        SimAnimSpeedCombo.ItemsSource = new[] { "0.5x", "1.0x", "1.5x", "2.0x" };
+        SimAnimSpeedCombo.SelectedIndex = 1;
+        SimAnimColorPicker.ColorPicked += (_, rgba) =>
+        {
+            _animPreviewColorRgba = rgba;
+            EvaluateCurrentAnimFrame();
+        };
+
+        var tfDir = VpkArchiveReader.ResolveTf2Dir();
+        Tf2DirBox.Text = string.IsNullOrEmpty(tfDir) ? VpkArchiveReader.DefaultTf2Dir : tfDir;
+        Wireframe.Tf2Directory = tfDir;
 
         AiChatPanel.InitializeContextProvider(BuildAiContextSnapshot);
         AiChatPanel.CloseRequested += (_, _) => SetAiChatVisible(false);
         AiChatPanel.StatusToastRequested += (_, msg) => ShowToast(msg, ToastKind.Info);
         AiChatPanel.ApplyActionsRequested += (_, actions) => ApplyAiHudActions(actions);
+
+        PreviewMouseDown += MainWindow_PreviewMouseDown;
+        Deactivated += (_, _) => CloseCanvasPopups();
+        UpdateSceneSummaryText();
     }
 
     private void InitializePathsAndLoad(EditorLaunchOptions launchOptions)
@@ -258,11 +286,14 @@ public partial class MainWindow : Window
         AnimTimeline.Visibility = Visibility.Collapsed;
         Wireframe.Visibility = Visibility.Visible;
         Wireframe.SelectedKey = null;
+        StopLiveAnimationSimulation();
         Wireframe.SetScene([], null, _aspectRatio);
         SetDirty(false);
         ModifiedVsBasePill.Visibility = Visibility.Collapsed;
         ShowInspectorEmpty();
         UpdateUndoRedoButtons();
+        RefreshDeployStatus();
+        RefreshSoundDeployStatus();
         AiChatPanel.RefreshContextBadge();
     }
 
@@ -294,14 +325,19 @@ public partial class MainWindow : Window
 
         RefreshSchemeAndFiles();
         Wireframe.LoadProjectAssets(_activeProjectRoot);
+        ReloadSimAnimDocument();
         BuildGuidePanel();
         BuildQuickTokensPanel();
         RefreshDeployStatus();
+        RefreshSoundDeployStatus();
 
-        // Open HudPlayerHealth.res by default as ToonHUD's hero file
-        var defaultFile = Path.Combine(_activeProjectRoot, "resource", "ui", "hudplayerhealth.res");
-        if (File.Exists(defaultFile))
-            OpenFile(defaultFile);
+        // Open HudPlayerHealth.res by default only when starting in Advanced Mode
+        if (mode == HudEditorMode.AdvancedCode)
+        {
+            var defaultFile = Path.Combine(_activeProjectRoot, "resource", "ui", "hudplayerhealth.res");
+            if (File.Exists(defaultFile))
+                OpenFile(defaultFile);
+        }
 
         ApplyEditorMode(mode, persist: false);
     }
@@ -319,6 +355,7 @@ public partial class MainWindow : Window
         // Hide advanced clutter in BasicVisual mode
         AdvancedCanvasControls.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
         AdvancedFileActions.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
+        AdvancedDeployToolsCard.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
         NavExplorer.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
         NavGuide.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
         NavScheme.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
@@ -374,8 +411,52 @@ public partial class MainWindow : Window
         _isCompositeHudView = true;
         ActiveFileTitle.Text = "Todo el HUD (Vista Completa)";
         ModifiedVsBasePill.Visibility = Visibility.Collapsed;
+        UpdateActiveZonePill("AllHud");
         SetDirty(false);
         RefreshWireframeAndDiagnostics();
+    }
+
+    private void UpdateActiveZonePill(string? targetTag)
+    {
+        var map = new (RadioButton Btn, string Tag)[]
+        {
+            (ZoneAllBtn, "AllHud"),
+            (ZoneHealthBtn, "resource/ui/hudplayerhealth.res"),
+            (ZoneAmmoBtn, "resource/ui/hudammoweapons.res"),
+            (ZoneUberBtn, "resource/ui/hudmediccharge.res"),
+            (ZoneDamageBtn, "resource/ui/huddamageaccount.res"),
+            (ZoneKillfeedBtn, "scripts/hudlayout.res"),
+            (ZoneTargetBtn, "resource/ui/targetid.res"),
+            (ZoneScoreboardBtn, "resource/ui/scoreboard.res"),
+            (ZoneMenuBtn, "resource/ui/mainmenuoverride.res")
+        };
+
+        var normalized = (targetTag ?? "AllHud").Replace('\\', '/');
+        bool anyMatched = false;
+        foreach (var (btn, tag) in map)
+        {
+            bool match = string.Equals(normalized, tag, StringComparison.OrdinalIgnoreCase);
+            btn.IsChecked = match;
+            if (match) anyMatched = true;
+        }
+        if (!anyMatched && _isCompositeHudView)
+            ZoneAllBtn.IsChecked = true;
+    }
+
+    private static string GetFriendlyZoneTitle(string relativePath)
+    {
+        return relativePath.Replace('\\', '/').ToLowerInvariant() switch
+        {
+            "resource/ui/hudplayerhealth.res" => "Salud del Jugador",
+            "resource/ui/hudammoweapons.res" => "Munición y Carga",
+            "resource/ui/hudmediccharge.res" => "Carga de Über",
+            "resource/ui/huddamageaccount.res" => "Números de Daño",
+            "scripts/hudlayout.res" => "Killfeed y Elementos Libres",
+            "resource/ui/targetid.res" => "TargetID (Objetivo)",
+            "resource/ui/scoreboard.res" => "Scoreboard (Tabla)",
+            "resource/ui/mainmenuoverride.res" => "Menú Principal",
+            _ => Path.GetFileName(relativePath)
+        };
     }
 
     private void RefreshSchemeAndFiles()
@@ -550,7 +631,11 @@ public partial class MainWindow : Window
 
         _activeFilePath = fullPath;
         _activeRelativePath = Path.GetRelativePath(_activeProjectRoot, fullPath).Replace('\\', '/');
-        ActiveFileTitle.Text = _activeRelativePath;
+        ActiveFileTitle.Text = _editorMode == HudEditorMode.BasicVisual
+            ? GetFriendlyZoneTitle(_activeRelativePath)
+            : _activeRelativePath;
+        if (_editorMode == HudEditorMode.BasicVisual && !_isCompositeHudView)
+            UpdateActiveZonePill(_activeRelativePath);
         _selectedBox = null;
         Wireframe.SelectedKey = null;
         ShowInspectorEmpty();
@@ -571,7 +656,7 @@ public partial class MainWindow : Window
 
     private void SyncExplorerSelection(string fullPath)
     {
-        if (_rootTreeNode == null) return;
+        if (_rootTreeNode == null || _editorMode == HudEditorMode.BasicVisual) return;
         var targetCanonical = Path.GetFullPath(fullPath);
 
         var chain = new List<FileTreeNode>();
@@ -590,18 +675,26 @@ public partial class MainWindow : Window
 
             Dispatcher.BeginInvoke(() =>
             {
-                ItemsControl? containerHost = FileTreeView;
-                TreeViewItem? currentTvi = null;
-                foreach (var node in chain)
+                _suppressTreeSync = true;
+                try
                 {
-                    if (containerHost == null) break;
-                    containerHost.UpdateLayout();
-                    currentTvi = containerHost.ItemContainerGenerator.ContainerFromItem(node) as TreeViewItem;
-                    if (currentTvi == null) break;
-                    if (node.IsDirectory) currentTvi.IsExpanded = true;
-                    containerHost = currentTvi;
+                    ItemsControl? containerHost = FileTreeView;
+                    TreeViewItem? currentTvi = null;
+                    foreach (var node in chain)
+                    {
+                        if (containerHost == null) break;
+                        containerHost.UpdateLayout();
+                        currentTvi = containerHost.ItemContainerGenerator.ContainerFromItem(node) as TreeViewItem;
+                        if (currentTvi == null) break;
+                        if (node.IsDirectory) currentTvi.IsExpanded = true;
+                        containerHost = currentTvi;
+                    }
+                    currentTvi?.BringIntoView();
                 }
-                currentTvi?.BringIntoView();
+                finally
+                {
+                    _suppressTreeSync = false;
+                }
             }, DispatcherPriority.Loaded);
         }
         finally
@@ -687,7 +780,10 @@ public partial class MainWindow : Window
         }
 
         if (_activeVdfDoc == null) return;
-        var boxes = VguiLayoutSolver.SolveDocument(_activeProjectRoot, _activeVdfDoc, _aspectRatio, _minmode);
+        var rawBoxes = VguiLayoutSolver.SolveDocument(_activeProjectRoot, _activeVdfDoc, _aspectRatio, _minmode);
+        var boxes = _editorMode == HudEditorMode.BasicVisual
+            ? VguiLayoutSolver.FilterForBasicZone(rawBoxes, _activeRelativePath, _aspectRatio)
+            : rawBoxes;
         Wireframe.SetScene(boxes, _schemeIndex, _aspectRatio);
         AiChatPanel.RefreshContextBadge();
 
@@ -768,6 +864,15 @@ public partial class MainWindow : Window
         InspVisible.IsChecked = box.Visible;
         InspBasicVisible.IsChecked = box.Visible;
         InspEnabled.IsChecked = box.Enabled;
+
+        bool isCustom = HudCustomElementsService.IsCustomElementKey(box.SectionKey);
+        bool isCustomLabel = isCustom && box.SectionKey.StartsWith("CustomLabel_", StringComparison.OrdinalIgnoreCase);
+        BasicCustomTextRow.Visibility = isCustomLabel ? Visibility.Visible : Visibility.Collapsed;
+        if (isCustomLabel)
+            InspBasicLabelBox.Text = box.LabelText ?? string.Empty;
+        RestoreSingleElementBtn.Visibility = isCustom ? Visibility.Collapsed : Visibility.Visible;
+        DeleteCustomElementBtn.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+
         AiChatPanel.RefreshContextBadge();
         InspFgColor.Text = box.FgColorRaw ?? string.Empty;
         InspBgColor.Text = box.FillColorRaw ?? box.BgColorRaw ?? string.Empty;
@@ -828,8 +933,8 @@ public partial class MainWindow : Window
             var oldWProp = sec.GetProperty(wKey);
             var oldHProp = sec.GetProperty(hKey);
 
-            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldXProp?.Value, e.NewX, vw, e.NewW), oldXProp?.Condition);
-            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldYProp?.Value, e.NewY, vh, e.NewH), oldYProp?.Condition);
+            sec.SetOrAddProperty(xKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldXProp?.Value, e.NewX - e.Box.ParentOffsetX, vw, e.NewW), oldXProp?.Condition);
+            sec.SetOrAddProperty(yKey, VguiLayoutSolver.FormatCoordinatePreservingAnchor(oldYProp?.Value, e.NewY - e.Box.ParentOffsetY, vh, e.NewH), oldYProp?.Condition);
             sec.SetOrAddProperty(wKey, ((int)Math.Round(e.NewW)).ToString(CultureInfo.InvariantCulture), oldWProp?.Condition);
             sec.SetOrAddProperty(hKey, ((int)Math.Round(e.NewH)).ToString(CultureInfo.InvariantCulture), oldHProp?.Condition);
         }
@@ -864,10 +969,19 @@ public partial class MainWindow : Window
         sec.SetOrAddProperty("visible", InspVisible.IsChecked == true ? "1" : "0");
         sec.SetOrAddProperty("enabled", InspEnabled.IsChecked == true ? "1" : "0");
 
-        if (!string.IsNullOrWhiteSpace(InspFgColor.Text)) sec.SetOrAddProperty("fgcolor", InspFgColor.Text.Trim());
+        if (!string.IsNullOrWhiteSpace(InspFgColor.Text))
+        {
+            var fgKey = sec.FindProperties("fgcolor_override").Any() ? "fgcolor_override"
+                : sec.FindProperties("defaultFgColor_override").Any() ? "defaultFgColor_override"
+                : "fgcolor";
+            sec.SetOrAddProperty(fgKey, InspFgColor.Text.Trim());
+        }
         if (!string.IsNullOrWhiteSpace(InspBgColor.Text))
         {
-            var bgKey = sec.FindProperties("fillcolor").Any() ? "fillcolor" : "bgcolor";
+            var bgKey = sec.FindProperties("fillcolor").Any() ? "fillcolor"
+                : sec.FindProperties("bgcolor_override").Any() ? "bgcolor_override"
+                : sec.FindProperties("defaultBgColor_override").Any() ? "defaultBgColor_override"
+                : "bgcolor";
             sec.SetOrAddProperty(bgKey, InspBgColor.Text.Trim());
         }
         if (!string.IsNullOrWhiteSpace(InspFont.Text)) sec.SetOrAddProperty("font", InspFont.Text.Trim());
@@ -915,10 +1029,26 @@ public partial class MainWindow : Window
         }
     }
 
+    private void DesignSubTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton rb || rb.Tag is not string tab) return;
+        SelectDesignSubTab(tab);
+    }
+
+    private void SelectDesignSubTab(string tab)
+    {
+        _activeDesignSubTab = tab;
+        DesignTabPalettesBtn.IsChecked = tab == "Palettes";
+        DesignTabColorsBtn.IsChecked = tab == "Colors";
+        DesignTabZonesBtn.IsChecked = tab == "Zones";
+        BuildQuickTokensPanel();
+    }
+
     private void BuildQuickTokensPanel()
     {
         TokensHost.Children.Clear();
-        if (_guideService == null) return;
+        AddElementsExtrasHost.Children.Clear();
+        if (_guideService == null || string.IsNullOrEmpty(_activeProjectRoot)) return;
 
         var cardStyle = TryFindResource("DuoCardStyle") as Style;
         var btnBlue = TryFindResource("DuoBlueButton") as Style;
@@ -926,125 +1056,25 @@ public partial class MainWindow : Window
         var inputStyle = TryFindResource("DuoInputBox") as Style;
         bool isBasic = _editorMode == HudEditorMode.BasicVisual;
 
-        // 1. Transparency (TVM) Card
-        var tvmCard = new Border { Style = cardStyle, Margin = new Thickness(0, 0, 0, 10) };
-        var tvmStack = new StackPanel();
-        tvmStack.Children.Add(new TextBlock { Text = "Viewmodels Transparentes", FontWeight = FontWeights.Bold, FontSize = 12.5 });
-        var tvmCheck = new CheckBox
+        // Always populate "+ Agregar" extras (Mira + Viewmodels Transparentes) in its own dedicated panel
+        BuildAddElementsExtras(cardStyle, btnBlue, inputStyle, isBasic);
+
+        // Modularized "Diseño" tabs: Palettes | Colors | Zones
+        if (_activeDesignSubTab == "Palettes")
         {
-            Content = isBasic ? "Hacer armas semitransparentes" : "Activar overlay Transparent en hudlayout.res",
-            IsChecked = _guideService.GetTransparentViewmodelsEnabled(_activeProjectRoot),
-            Foreground = TryFindResource("TextPrimaryBrush") as Brush ?? Brushes.White,
-            Margin = new Thickness(0, 6, 0, 0)
-        };
-        tvmCheck.Click += (_, _) =>
-        {
-            _guideService.SetTransparentViewmodelsEnabled(_activeProjectRoot, tvmCheck.IsChecked == true);
-            RefreshAfterTokenEdit("scripts/hudlayout.res");
-        };
-        tvmStack.Children.Add(tvmCheck);
-        tvmCard.Child = tvmStack;
-        TokensHost.Children.Add(tvmCard);
-
-        // 2. Crosshairs Card (1 simple card in Basic mode, all 3 in Advanced)
-        var healthVdfPath = Path.Combine(_activeProjectRoot, "resource", "ui", "hudplayerhealth.res");
-        var healthVdfDoc = File.Exists(healthVdfPath) ? VdfParser.ParseFile(healthVdfPath) : null;
-        var crosshairs = _guideService.ExtractCrosshairTokens(_activeProjectRoot);
-        if (isBasic) crosshairs = crosshairs.Take(1).ToList();
-
-        foreach (var xh in crosshairs)
-        {
-            var xCard = new Border { Style = cardStyle, Margin = new Thickness(0, 0, 0, 10) };
-            var xs = new StackPanel();
-
-            var headerRow = new DockPanel();
-            var xPicker = new CrosshairPickerControl();
-            DockPanel.SetDock(xPicker, Dock.Right);
-
-            var currentImg = healthVdfDoc?.PrimarySection?.FindSection(xh.Name)?.GetValue("image") ?? "replay/thumbnails/xhairs/xhair1";
-            var tintColor = Colors.White;
-            if (_schemeIndex != null && _schemeIndex.Colors.TryGetValue(xh.DrawColorToken, out var xCol))
-                tintColor = Color.FromArgb(xCol.A, xCol.R, xCol.G, xCol.B);
-            xPicker.LoadCrosshairs(_activeProjectRoot, currentImg, tintColor);
-
-            string xNameForImg = xh.Name;
-            xPicker.CrosshairSelected += (_, newImgPath) =>
-            {
-                UpdateCrosshairImageInHealth(xNameForImg, newImgPath);
-            };
-
-            headerRow.Children.Add(xPicker);
-            headerRow.Children.Add(new TextBlock
-            {
-                Text = isBasic ? "Mira (Crosshair)" : xh.Name,
-                FontWeight = FontWeights.Bold,
-                FontSize = 12.5,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            xs.Children.Add(headerRow);
-
-            var visCheck = new CheckBox
-            {
-                Content = isBasic ? "Activar mira del HUD" : "Visible / Habilitado",
-                IsChecked = xh.Visible,
-                Foreground = TryFindResource("TextPrimaryBrush") as Brush ?? Brushes.White,
-                Margin = new Thickness(0, 6, 0, 6)
-            };
-
-            if (isBasic)
-            {
-                int curSize = Math.Clamp(xh.Size, 12, 72);
-                var sizeLabel = new TextBlock
-                {
-                    Text = $"Tamaño de mira: {curSize}px",
-                    FontSize = 11,
-                    Foreground = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray
-                };
-                var sizeSlider = new Slider { Minimum = 12, Maximum = 72, Value = curSize, IsSnapToTickEnabled = true, TickFrequency = 2, Margin = new Thickness(0, 2, 0, 6) };
-                sizeSlider.ValueChanged += (_, _) => sizeLabel.Text = $"Tamaño de mira: {(int)sizeSlider.Value}px";
-
-                string xName = xh.Name;
-                visCheck.Click += (_, _) => UpdateCrosshairInHealth(xName, visCheck.IsChecked == true, ((int)sizeSlider.Value).ToString(CultureInfo.InvariantCulture), "255");
-                sizeSlider.PreviewMouseLeftButtonUp += (_, _) => UpdateCrosshairInHealth(xName, visCheck.IsChecked == true, ((int)sizeSlider.Value).ToString(CultureInfo.InvariantCulture), "255");
-
-                xs.Children.Add(visCheck);
-                xs.Children.Add(sizeLabel);
-                xs.Children.Add(sizeSlider);
-            }
-            else
-            {
-                var sizeBox = new TextBox { Style = inputStyle, Text = xh.Size.ToString(CultureInfo.InvariantCulture), Width = 65 };
-                var alphaBox = new TextBox { Style = inputStyle, Text = xh.Opacity.ToString(CultureInfo.InvariantCulture), Width = 65 };
-
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-                row.Children.Add(new TextBlock { Text = "Tam:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), FontSize = 11 });
-                row.Children.Add(sizeBox);
-                row.Children.Add(new TextBlock { Text = "Opac:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0), FontSize = 11 });
-                row.Children.Add(alphaBox);
-
-                var applyBtn = new Button { Style = btnBlue, Content = "Aplicar", Padding = new Thickness(10, 4, 10, 4) };
-                string xName = xh.Name;
-                applyBtn.Click += (_, _) =>
-                {
-                    UpdateCrosshairInHealth(xName, visCheck.IsChecked == true, sizeBox.Text.Trim(), alphaBox.Text.Trim());
-                };
-
-                xs.Children.Add(visCheck);
-                xs.Children.Add(row);
-                xs.Children.Add(applyBtn);
-            }
-
-            xCard.Child = xs;
-            TokensHost.Children.Add(xCard);
+            AddPalettesAndThemeCard(cardStyle, btnSec);
+            AddTypographyCard(cardStyle, btnSec);
+            return;
         }
 
-        // 2b. HUD Font Card (Quick Font Switcher + Import .ttf)
-        AddTypographyCard(cardStyle, btnSec);
+        if (_activeDesignSubTab == "Zones")
+        {
+            AddScoreboardAndMenuPresetsCard(cardStyle, btnSec);
+            AddCustomVtfConverterCard(cardStyle, btnBlue, btnSec);
+            return;
+        }
 
-        // 2c. Color Palettes + JSON Theme Import / Export Card
-        AddPalettesAndThemeCard(cardStyle, btnSec);
-
-        // 3. HUD Color Tokens (6 essential friendly colors in Basic mode, 32 detailed tokens in Advanced)
+        // Sub-tab "Colors": HUD Color Tokens (6 essential friendly colors in Basic mode, 32 detailed tokens in Advanced)
         var allColors = _guideService.ExtractToonColorTokens(_activeProjectRoot);
         if (isBasic)
         {
@@ -1148,6 +1178,123 @@ public partial class MainWindow : Window
         }
     }
 
+    private void BuildAddElementsExtras(Style? cardStyle, Style? btnBlue, Style? inputStyle, bool isBasic)
+    {
+        if (_guideService == null) return;
+
+        // 1. Crosshairs Card (1 simple card in Basic mode, all 3 in Advanced)
+        var healthVdfPath = Path.Combine(_activeProjectRoot, "resource", "ui", "hudplayerhealth.res");
+        var healthVdfDoc = File.Exists(healthVdfPath) ? VdfParser.ParseFile(healthVdfPath) : null;
+        var crosshairs = _guideService.ExtractCrosshairTokens(_activeProjectRoot);
+        if (isBasic) crosshairs = crosshairs.Take(1).ToList();
+
+        foreach (var xh in crosshairs)
+        {
+            var xCard = new Border { Style = cardStyle, Margin = new Thickness(0, 0, 0, 10) };
+            var xs = new StackPanel();
+
+            var headerRow = new DockPanel();
+            var xPicker = new CrosshairPickerControl();
+            DockPanel.SetDock(xPicker, Dock.Right);
+
+            var currentImg = healthVdfDoc?.PrimarySection?.FindSection(xh.Name)?.GetValue("image") ?? "replay/thumbnails/xhairs/xhair1";
+            var tintColor = Colors.White;
+            if (_schemeIndex != null && _schemeIndex.Colors.TryGetValue(xh.DrawColorToken, out var xCol))
+                tintColor = Color.FromArgb(xCol.A, xCol.R, xCol.G, xCol.B);
+            xPicker.LoadCrosshairs(_activeProjectRoot, currentImg, tintColor);
+
+            string xNameForImg = xh.Name;
+            xPicker.CrosshairSelected += (_, newImgPath) =>
+            {
+                UpdateCrosshairImageInHealth(xNameForImg, newImgPath);
+            };
+
+            headerRow.Children.Add(xPicker);
+            headerRow.Children.Add(new TextBlock
+            {
+                Text = isBasic ? "Mira (Crosshair)" : xh.Name,
+                FontWeight = FontWeights.Bold,
+                FontSize = 12.5,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            xs.Children.Add(headerRow);
+
+            var visCheck = new CheckBox
+            {
+                Content = isBasic ? "Activar mira del HUD" : "Visible / Habilitado",
+                IsChecked = xh.Visible,
+                Foreground = TryFindResource("TextPrimaryBrush") as Brush ?? Brushes.White,
+                Margin = new Thickness(0, 6, 0, 6)
+            };
+
+            if (isBasic)
+            {
+                int curSize = Math.Clamp(xh.Size, 12, 72);
+                var sizeLabel = new TextBlock
+                {
+                    Text = $"Tamaño de mira: {curSize}px",
+                    FontSize = 11,
+                    Foreground = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray
+                };
+                var sizeSlider = new Slider { Minimum = 12, Maximum = 72, Value = curSize, IsSnapToTickEnabled = true, TickFrequency = 2, Margin = new Thickness(0, 2, 0, 6) };
+                sizeSlider.ValueChanged += (_, _) => sizeLabel.Text = $"Tamaño de mira: {(int)sizeSlider.Value}px";
+
+                string xName = xh.Name;
+                visCheck.Click += (_, _) => UpdateCrosshairInHealth(xName, visCheck.IsChecked == true, ((int)sizeSlider.Value).ToString(CultureInfo.InvariantCulture), "255");
+                sizeSlider.PreviewMouseLeftButtonUp += (_, _) => UpdateCrosshairInHealth(xName, visCheck.IsChecked == true, ((int)sizeSlider.Value).ToString(CultureInfo.InvariantCulture), "255");
+
+                xs.Children.Add(visCheck);
+                xs.Children.Add(sizeLabel);
+                xs.Children.Add(sizeSlider);
+            }
+            else
+            {
+                var sizeBox = new TextBox { Style = inputStyle, Text = xh.Size.ToString(CultureInfo.InvariantCulture), Width = 65 };
+                var alphaBox = new TextBox { Style = inputStyle, Text = xh.Opacity.ToString(CultureInfo.InvariantCulture), Width = 65 };
+
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+                row.Children.Add(new TextBlock { Text = "Tam:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), FontSize = 11 });
+                row.Children.Add(sizeBox);
+                row.Children.Add(new TextBlock { Text = "Opac:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0), FontSize = 11 });
+                row.Children.Add(alphaBox);
+
+                var applyBtn = new Button { Style = btnBlue, Content = "Aplicar", Padding = new Thickness(10, 4, 10, 4) };
+                string xName = xh.Name;
+                applyBtn.Click += (_, _) =>
+                {
+                    UpdateCrosshairInHealth(xName, visCheck.IsChecked == true, sizeBox.Text.Trim(), alphaBox.Text.Trim());
+                };
+
+                xs.Children.Add(visCheck);
+                xs.Children.Add(row);
+                xs.Children.Add(applyBtn);
+            }
+
+            xCard.Child = xs;
+            AddElementsExtrasHost.Children.Add(xCard);
+        }
+
+        // 2. Transparency (TVM) Card
+        var tvmCard = new Border { Style = cardStyle, Margin = new Thickness(0, 0, 0, 10) };
+        var tvmStack = new StackPanel();
+        tvmStack.Children.Add(new TextBlock { Text = "Viewmodels Transparentes", FontWeight = FontWeights.Bold, FontSize = 12.5 });
+        var tvmCheck = new CheckBox
+        {
+            Content = isBasic ? "Hacer armas semitransparentes" : "Activar overlay Transparent en hudlayout.res",
+            IsChecked = _guideService.GetTransparentViewmodelsEnabled(_activeProjectRoot),
+            Foreground = TryFindResource("TextPrimaryBrush") as Brush ?? Brushes.White,
+            Margin = new Thickness(0, 6, 0, 0)
+        };
+        tvmCheck.Click += (_, _) =>
+        {
+            _guideService.SetTransparentViewmodelsEnabled(_activeProjectRoot, tvmCheck.IsChecked == true);
+            RefreshAfterTokenEdit("scripts/hudlayout.res");
+        };
+        tvmStack.Children.Add(tvmCheck);
+        tvmCard.Child = tvmStack;
+        AddElementsExtrasHost.Children.Add(tvmCard);
+    }
+
     private void UpdateCrosshairImageInHealth(string name, string imagePath)
     {
         var path = Path.Combine(_activeProjectRoot, "resource", "ui", "hudplayerhealth.res");
@@ -1233,13 +1380,7 @@ public partial class MainWindow : Window
                 Filter = "Fuentes TrueType (*.ttf)|*.ttf"
             };
             if (dlg.ShowDialog() != true) return;
-            var family = FontPreviewLoader.ExtractTtfFamilyName(dlg.FileName)
-                         ?? Path.GetFileNameWithoutExtension(dlg.FileName);
-            var (_, slots) = HudFontService.ImportAndApplyCustomTtf(_activeProjectRoot, dlg.FileName, family);
-            Wireframe.LoadProjectAssets(_activeProjectRoot);
-            RefreshAfterTokenEdit("resource/clientscheme_fonts.res");
-            BuildQuickTokensPanel();
-            ShowToast($"Fuente '{family}' importada ({slots} estilos)", ToastKind.Success);
+            ImportCustomTtfFile(dlg.FileName);
         };
 
         stack.Children.Add(combo);
@@ -1297,8 +1438,7 @@ public partial class MainWindow : Window
                 Filter = "Tema TF2 HUD (*.json)|*.json"
             };
             if (dlg.ShowDialog() != true) return;
-            var msg = HudThemePresets.ExportThemeJson(_activeProjectRoot, dlg.FileName, ProjectNameLabel.Text);
-            ShowToast(msg, ToastKind.Success);
+            ExportThemeJsonToPath(dlg.FileName);
         };
 
         var importBtn = new Button { Style = btnSec, Content = "Importar .json", Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(3, 0, 0, 0), FontSize = 10.5 };
@@ -1310,18 +1450,7 @@ public partial class MainWindow : Window
                 Filter = "Tema TF2 HUD (*.json)|*.json"
             };
             if (dlg.ShowDialog() != true) return;
-            try
-            {
-                var msg = HudThemePresets.ImportThemeJson(_activeProjectRoot, dlg.FileName);
-                Wireframe.LoadProjectAssets(_activeProjectRoot);
-                RefreshAfterTokenEdit("resource/clientscheme_colors.res");
-                BuildQuickTokensPanel();
-                ShowToast(msg, ToastKind.Success);
-            }
-            catch (Exception ex)
-            {
-                ShowToast($"Error importando tema: {ex.Message}", ToastKind.Warning);
-            }
+            ImportThemeJsonFromPath(dlg.FileName);
         };
 
         Grid.SetColumn(exportBtn, 0);
@@ -1332,6 +1461,204 @@ public partial class MainWindow : Window
 
         card.Child = stack;
         TokensHost.Children.Add(card);
+    }
+
+    private void AddScoreboardAndMenuPresetsCard(Style? cardStyle, Style? btnSec)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var card = new Border { Style = cardStyle, Margin = new Thickness(0, 0, 0, 10) };
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = "Scoreboard y Menú (1-Clic)", FontWeight = FontWeights.Bold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
+
+        int sbAlpha = HudZonePresetsService.ReadScoreboardOpacity(_activeProjectRoot);
+        var sbAlphaLbl = new TextBlock { Text = $"Opacidad Scoreboard: {sbAlpha}", FontSize = 10.5, Foreground = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray };
+        var sbSlider = new Slider { Minimum = 0, Maximum = 255, Value = sbAlpha, IsSnapToTickEnabled = true, TickFrequency = 10, Margin = new Thickness(0, 2, 0, 8) };
+        sbSlider.ValueChanged += (_, _) => sbAlphaLbl.Text = $"Opacidad Scoreboard: {(int)sbSlider.Value}";
+        sbSlider.PreviewMouseLeftButtonUp += (_, _) =>
+        {
+            if (HudZonePresetsService.SetScoreboardOpacity(_activeProjectRoot, (int)sbSlider.Value))
+                RefreshAfterTokenEdit("resource/ui/scoreboard.res");
+        };
+
+        var sbWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        void AddSbBtn(string label, ScoreboardPresetKind kind)
+        {
+            var b = new Button { Style = btnSec, Content = label, Padding = new Thickness(7, 3, 7, 3), Margin = new Thickness(0, 0, 4, 4), FontSize = 10.5 };
+            b.Click += (_, _) =>
+            {
+                var (ok, msg) = HudZonePresetsService.ApplyScoreboardPreset(_activeProjectRoot, kind);
+                if (ok)
+                {
+                    sbSlider.Value = HudZonePresetsService.ReadScoreboardOpacity(_activeProjectRoot);
+                    RefreshAfterTokenEdit("resource/ui/scoreboard.res");
+                }
+                ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
+            };
+            sbWrap.Children.Add(b);
+        }
+        AddSbBtn("6v6 Comp", ScoreboardPresetKind.Comp6v6);
+        AddSbBtn("12v12 Casual", ScoreboardPresetKind.Casual12v12);
+        AddSbBtn("Minimal", ScoreboardPresetKind.MinimalTransparent);
+        stack.Children.Add(sbWrap);
+        stack.Children.Add(sbAlphaLbl);
+        stack.Children.Add(sbSlider);
+
+        int ovAlpha = HudZonePresetsService.ReadMainMenuOverlayOpacity(_activeProjectRoot);
+        var ovAlphaLbl = new TextBlock { Text = $"Oscurecer Fondo Menú: {ovAlpha}", FontSize = 10.5, Foreground = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray };
+        var ovSlider = new Slider { Minimum = 0, Maximum = 220, Value = ovAlpha, IsSnapToTickEnabled = true, TickFrequency = 10, Margin = new Thickness(0, 2, 0, 0) };
+        ovSlider.ValueChanged += (_, _) => ovAlphaLbl.Text = $"Oscurecer Fondo Menú: {(int)ovSlider.Value}";
+        ovSlider.PreviewMouseLeftButtonUp += (_, _) =>
+        {
+            if (HudZonePresetsService.SetMainMenuOverlayOpacity(_activeProjectRoot, (int)ovSlider.Value))
+                RefreshAfterTokenEdit("resource/clientscheme_colors.res");
+        };
+
+        var menuWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        void AddMenuBtn(string label, MainMenuPresetKind kind)
+        {
+            var b = new Button { Style = btnSec, Content = label, Padding = new Thickness(7, 3, 7, 3), Margin = new Thickness(0, 0, 4, 4), FontSize = 10.5 };
+            b.Click += (_, _) =>
+            {
+                var (ok, msg) = HudZonePresetsService.ApplyMainMenuPreset(_activeProjectRoot, kind);
+                if (ok)
+                {
+                    ovSlider.Value = HudZonePresetsService.ReadMainMenuOverlayOpacity(_activeProjectRoot);
+                    RefreshAfterTokenEdit("resource/ui/mainmenuoverride.res");
+                }
+                ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
+            };
+            menuWrap.Children.Add(b);
+        }
+        AddMenuBtn("Menú Moderno", MainMenuPresetKind.ModernMinimal);
+        AddMenuBtn("Menú Clásico", MainMenuPresetKind.ClassicFull);
+        AddMenuBtn("Fondo Activo", MainMenuPresetKind.CustomBackgroundActive);
+        stack.Children.Add(menuWrap);
+        stack.Children.Add(ovAlphaLbl);
+        stack.Children.Add(ovSlider);
+
+        card.Child = stack;
+        TokensHost.Children.Add(card);
+    }
+
+    private void AddCustomVtfConverterCard(Style? cardStyle, Style? btnBlue, Style? btnSec)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var card = new Border { Style = cardStyle, Margin = new Thickness(0, 0, 0, 10) };
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = "Conversor PNG/JPG → VTF", FontWeight = FontWeights.Bold, FontSize = 12.5 });
+        stack.Children.Add(new TextBlock
+        {
+            Text = "Convierte una imagen a textura .vtf + .vmt de TF2 y aplícala como fondo del Menú Principal o ícono.",
+            FontSize = 10.5,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray,
+            Margin = new Thickness(0, 3, 0, 8)
+        });
+
+        var menuBgBtn = new Button { Style = btnBlue, Content = "Aplicar PNG/JPG a Fondo Menú", Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 5), FontSize = 11 };
+        menuBgBtn.Click += (_, _) => ConvertImageToVtf(applyToMainMenu: true);
+
+        var iconVtfBtn = new Button { Style = btnSec, Content = "Solo convertir a .VTF en HUD", Padding = new Thickness(8, 5, 8, 5), FontSize = 11 };
+        iconVtfBtn.Click += (_, _) => ConvertImageToVtf(applyToMainMenu: false);
+
+        stack.Children.Add(menuBgBtn);
+        stack.Children.Add(iconVtfBtn);
+        card.Child = stack;
+        TokensHost.Children.Add(card);
+    }
+
+    private void ConvertImageToVtf(bool applyToMainMenu)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Elige una imagen PNG o JPG para convertir a VTF",
+            Filter = "Imágenes (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp"
+        };
+        if (dlg.ShowDialog() != true) return;
+        ConvertImageFileToVtf(dlg.FileName, applyToMainMenu);
+    }
+
+    private void ImportCustomTtfFile(string ttfPath)
+    {
+        var family = FontPreviewLoader.ExtractTtfFamilyName(ttfPath)
+                     ?? Path.GetFileNameWithoutExtension(ttfPath);
+        var (_, slots) = HudFontService.ImportAndApplyCustomTtf(_activeProjectRoot, ttfPath, family);
+        Wireframe.LoadProjectAssets(_activeProjectRoot);
+        RefreshAfterTokenEdit("resource/clientscheme_fonts.res");
+        BuildQuickTokensPanel();
+        ShowToast($"Fuente '{family}' importada ({slots} estilos)", ToastKind.Success);
+    }
+
+    private void ExportThemeJsonToPath(string jsonPath)
+    {
+        var msg = HudThemePresets.ExportThemeJson(_activeProjectRoot, jsonPath, ProjectNameLabel.Text);
+        ShowToast(msg, ToastKind.Success);
+    }
+
+    private void ImportThemeJsonFromPath(string jsonPath)
+    {
+        try
+        {
+            var msg = HudThemePresets.ImportThemeJson(_activeProjectRoot, jsonPath);
+            Wireframe.LoadProjectAssets(_activeProjectRoot);
+            RefreshAfterTokenEdit("resource/clientscheme_colors.res");
+            BuildQuickTokensPanel();
+            ShowToast(msg, ToastKind.Success);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Error importando tema: {ex.Message}", ToastKind.Warning);
+        }
+    }
+
+    private void ConvertImageFileToVtf(string imagePath, bool applyToMainMenu)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        try
+        {
+            var decoder = BitmapDecoder.Create(new Uri(imagePath, UriKind.Absolute),
+                BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var frame = decoder.Frames.FirstOrDefault();
+            if (frame == null)
+            {
+                ShowToast("No se pudo leer la imagen seleccionada", ToastKind.Warning);
+                return;
+            }
+
+            int targetW = VtfEncoder.NearestPowerOfTwoClamped(frame.PixelWidth, 1024);
+            int targetH = VtfEncoder.NearestPowerOfTwoClamped(frame.PixelHeight, 1024);
+            BitmapSource scaled = (targetW != frame.PixelWidth || targetH != frame.PixelHeight)
+                ? new TransformedBitmap(frame, new ScaleTransform((double)targetW / frame.PixelWidth, (double)targetH / frame.PixelHeight))
+                : frame;
+
+            var bgra = new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0);
+            var pixels = new byte[targetW * targetH * 4];
+            bgra.CopyPixels(pixels, targetW * 4, 0);
+
+            var subDir = applyToMainMenu ? "console" : "vgui/replay/thumbnails";
+            var nameStem = Path.GetFileNameWithoutExtension(imagePath);
+            var (vtfPath, _, hudRef) = VtfEncoder.WriteTextureAndMaterial(
+                _activeProjectRoot, subDir, nameStem, targetW, targetH, pixels, translucent: !applyToMainMenu);
+
+            if (applyToMainMenu)
+            {
+                VtfEncoder.ApplyMainMenuBackground(_activeProjectRoot, hudRef);
+                Wireframe.LoadProjectAssets(_activeProjectRoot);
+                RefreshAfterTokenEdit("resource/ui/mainmenuoverride.res");
+                ShowToast($"Fondo VTF ({targetW}x{targetH}) aplicado al Menú Principal", ToastKind.Success);
+            }
+            else
+            {
+                Wireframe.LoadProjectAssets(_activeProjectRoot);
+                RefreshSchemeAndFiles();
+                ShowToast($"Convertido a {Path.GetFileName(vtfPath)} ({targetW}x{targetH})", ToastKind.Success);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Error convirtiendo imagen a VTF: {ex.Message}", ToastKind.Warning);
+        }
     }
 
     private void SaveAndReload_Click(object sender, RoutedEventArgs e)
@@ -1487,6 +1814,7 @@ public partial class MainWindow : Window
         NavExplorer.IsChecked = tag == "Explorer";
         NavGuide.IsChecked = tag == "Guide";
         NavTokens.IsChecked = tag == "Tokens";
+        NavAddElements.IsChecked = tag == "AddElements";
         NavScheme.IsChecked = tag == "Scheme";
         NavDeploy.IsChecked = tag == "Deploy";
         NavUserGuides.IsChecked = tag == "UserGuides";
@@ -1496,8 +1824,27 @@ public partial class MainWindow : Window
         SidebarExplorer.Visibility = tag == "Explorer" ? Visibility.Visible : Visibility.Collapsed;
         SidebarGuide.Visibility = tag == "Guide" ? Visibility.Visible : Visibility.Collapsed;
         SidebarTokens.Visibility = tag == "Tokens" ? Visibility.Visible : Visibility.Collapsed;
+        SidebarAddElements.Visibility = tag == "AddElements" ? Visibility.Visible : Visibility.Collapsed;
         SidebarScheme.Visibility = tag == "Scheme" ? Visibility.Visible : Visibility.Collapsed;
         SidebarDeploy.Visibility = tag == "Deploy" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void DeploySubTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton rb || rb.Tag is not string tab) return;
+        SelectDeploySubTab(tab);
+    }
+
+    private void SelectDeploySubTab(string tab)
+    {
+        _activeDeploySubTab = tab;
+        DeployTabGameBtn.IsChecked = tab == "Game";
+        DeployTabAudioBtn.IsChecked = tab == "Audio";
+        DeployTabPathsBtn.IsChecked = tab == "Paths";
+
+        DeployGamePanel.Visibility = tab == "Game" ? Visibility.Visible : Visibility.Collapsed;
+        DeployAudioPanel.Visibility = tab == "Audio" ? Visibility.Visible : Visibility.Collapsed;
+        DeployPathsPanel.Visibility = tab == "Paths" ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SidebarNav_Click(object sender, RoutedEventArgs e)
@@ -1574,14 +1921,18 @@ public partial class MainWindow : Window
     private void BasicZone_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_activeProjectRoot)) return;
-        if (sender is not Button btn || btn.Tag is not string rel) return;
+        if (sender is not RadioButton btn || btn.Tag is not string rel) return;
         _isCompositeHudView = false;
+        UpdateActiveZonePill(rel);
         var full = Path.Combine(_activeProjectRoot, rel.Replace('/', Path.DirectorySeparatorChar));
         OpenFile(full);
 
         if (rel.Equals("scripts/hudlayout.res", StringComparison.OrdinalIgnoreCase) && _activeVdfDoc != null)
         {
-            var solved = VguiLayoutSolver.SolveDocument(_activeProjectRoot, _activeVdfDoc, _aspectRatio, _minmode);
+            var solved = VguiLayoutSolver.FilterForBasicZone(
+                VguiLayoutSolver.SolveDocument(_activeProjectRoot, _activeVdfDoc, _aspectRatio, _minmode),
+                rel,
+                _aspectRatio);
             var kf = solved.FirstOrDefault(b => b.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase));
             if (kf != null)
             {
@@ -1595,20 +1946,90 @@ public partial class MainWindow : Window
     {
         if (sender is not RadioButton rb || rb.Tag is not string raw) return;
         if (Enum.TryParse<HudMockState>(raw, out var st))
+        {
             Wireframe.MockState = st;
+            UpdateSceneSummaryText();
+        }
     }
 
     private void Backdrop_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not RadioButton rb || rb.Tag is not string raw) return;
         if (Enum.TryParse<CanvasBackdropMode>(raw, out var mode))
+        {
             Wireframe.BackdropMode = mode;
+            UpdateSceneSummaryText();
+        }
     }
 
     private void CenterCrosshairToggle_Click(object sender, RoutedEventArgs e)
     {
         SyncCenterCrosshairPreview();
         Wireframe.ShowCenterCrosshair = CenterCrosshairToggle.IsChecked == true;
+        UpdateSceneSummaryText();
+    }
+
+    private void ScenePopoverBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (ScenePopoverBtn.IsChecked == true)
+            AnimPopoverBtn.IsChecked = false;
+    }
+
+    private void AnimPopoverBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (AnimPopoverBtn.IsChecked == true)
+            ScenePopoverBtn.IsChecked = false;
+    }
+
+    private void CloseCanvasPopups_Click(object sender, RoutedEventArgs e) => CloseCanvasPopups();
+
+    private void CloseCanvasPopups()
+    {
+        ScenePopoverBtn.IsChecked = false;
+        AnimPopoverBtn.IsChecked = false;
+    }
+
+    private void MainWindow_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ScenePopoverBtn.IsChecked != true && AnimPopoverBtn.IsChecked != true) return;
+        if (e.OriginalSource is not DependencyObject d) return;
+
+        // Clicks inside a Popup (ScenePopup/AnimPopup/ComboBox/ColorPicker) live in another PresentationSource
+        if (PresentationSource.FromDependencyObject(d) != PresentationSource.FromVisual(this)) return;
+        if (IsVisualDescendant(d, ScenePopoverBtn) || IsVisualDescendant(d, AnimPopoverBtn)) return;
+
+        CloseCanvasPopups();
+    }
+
+    private static bool IsVisualDescendant(DependencyObject? leaf, DependencyObject ancestor)
+    {
+        while (leaf != null)
+        {
+            if (ReferenceEquals(leaf, ancestor)) return true;
+            leaf = VisualTreeHelper.GetParent(leaf) ?? LogicalTreeHelper.GetParent(leaf);
+        }
+        return false;
+    }
+
+    private void UpdateSceneSummaryText()
+    {
+        string stateTxt = Wireframe.MockState switch
+        {
+            HudMockState.LowHealth => "Vida Crítica",
+            HudMockState.Overheal => "Overheal",
+            HudMockState.UberReady => "Über 100%",
+            _ => "Normal"
+        };
+        string teamTxt = Wireframe.TeamPreview == HudTeamPreview.Blue ? "BLU" : "RED";
+        string bgTxt = Wireframe.BackdropMode switch
+        {
+            CanvasBackdropMode.BrightSky => "Claro",
+            CanvasBackdropMode.DarkMap => "Oscuro",
+            CanvasBackdropMode.MapUpward => "pl_upward",
+            CanvasBackdropMode.MapBadlands => "cp_badlands",
+            _ => "Cuadrícula"
+        };
+        SceneSummaryText.Text = $"Escena: {stateTxt} · {teamTxt} · {bgTxt}";
     }
 
     private void SyncCenterCrosshairPreview()
@@ -1624,6 +2045,148 @@ public partial class MainWindow : Window
         var img = sec?.GetValue("image");
         Wireframe.CenterCrosshairImagePath = string.IsNullOrWhiteSpace(img) ? "replay/thumbnails/xhairs/xhair1" : img;
         Wireframe.CenterCrosshairSize = Math.Clamp(xh.Size, 12, 72);
+    }
+
+    private void TeamPreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton rb || rb.Tag is not string raw) return;
+        if (Enum.TryParse<HudTeamPreview>(raw, out var team))
+        {
+            Wireframe.TeamPreview = team;
+            UpdateSceneSummaryText();
+        }
+    }
+
+    private void PickTf2Dir_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Selecciona la carpeta 'tf' de Team Fortress 2 (donde está tf2_textures_dir.vpk)"
+        };
+        if (dialog.ShowDialog() != true) return;
+
+        var chosen = dialog.FolderName;
+        if (!VpkArchiveReader.IsValidTf2Dir(chosen))
+        {
+            ShowToast("Esa carpeta no contiene gameinfo.txt ni tf2_textures_dir.vpk", ToastKind.Warning);
+            return;
+        }
+
+        VpkArchiveReader.SaveTf2Dir(chosen);
+        Tf2DirBox.Text = chosen;
+        Wireframe.Tf2Directory = chosen;
+        ShowToast($"Ruta TF2 configurada: {chosen}", ToastKind.Success);
+    }
+
+    private string GetSelectedAnimEventName()
+    {
+        int idx = SimAnimEventCombo.SelectedIndex;
+        if (idx >= 0 && idx < HudAnimationSimulator.SupportedEvents.Length)
+            return HudAnimationSimulator.SupportedEvents[idx].EventName;
+        return HudAnimationSimulator.SupportedEvents[0].EventName;
+    }
+
+    private double GetSelectedAnimSpeed()
+    {
+        var raw = (SimAnimSpeedCombo.SelectedItem as string ?? "1.0x").TrimEnd('x', 'X');
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double mult)
+            ? Math.Clamp(mult, 0.25, 4.0)
+            : 1.0;
+    }
+
+    private void ReloadSimAnimDocument()
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot))
+        {
+            _simAnimDoc = null;
+            return;
+        }
+        var animPath = Path.Combine(_activeProjectRoot, "scripts", "toonhudanimations.txt");
+        _simAnimDoc = File.Exists(animPath) ? HudAnimationsParser.ParseFile(animPath) : null;
+        SyncSimAnimColorPickerFromDoc();
+    }
+
+    private void SyncSimAnimColorPickerFromDoc()
+    {
+        if (_simAnimDoc == null) return;
+        var (targetVal, _) = HudAnimationSimulator.ReadPrimaryVisualSettings(_simAnimDoc, GetSelectedAnimEventName());
+        _animPreviewColorRgba = null;
+        SimAnimColorPicker.SetValueFromVdf(targetVal, _schemeIndex, allowTokenSelection: false);
+    }
+
+    private void SimAnimEventCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _animSimElapsed = 0;
+        SyncSimAnimColorPickerFromDoc();
+        if (SimAnimPlayBtn.IsChecked == true)
+            EvaluateCurrentAnimFrame();
+    }
+
+    private void SimAnimPlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (SimAnimPlayBtn.IsChecked == true)
+        {
+            ReloadSimAnimDocument();
+            _animSimElapsed = 0;
+            SimAnimPlayBtn.Content = "⏹ Detener";
+            _animSimTimer.Start();
+            EvaluateCurrentAnimFrame();
+        }
+        else
+        {
+            StopLiveAnimationSimulation();
+        }
+    }
+
+    private void StopLiveAnimationSimulation()
+    {
+        _animSimTimer.Stop();
+        if (SimAnimPlayBtn != null)
+        {
+            SimAnimPlayBtn.IsChecked = false;
+            SimAnimPlayBtn.Content = "▶ Simular";
+        }
+        Wireframe.SetAnimationFrame(null, null);
+    }
+
+    private void AnimSimTimer_Tick(object? sender, EventArgs e)
+    {
+        _animSimElapsed += 0.033 * GetSelectedAnimSpeed();
+        EvaluateCurrentAnimFrame();
+    }
+
+    private void EvaluateCurrentAnimFrame()
+    {
+        if (_simAnimDoc == null) return;
+        var evName = GetSelectedAnimEventName();
+        (byte R, byte G, byte B, byte A)? colorOv = null;
+        if (!string.IsNullOrWhiteSpace(_animPreviewColorRgba) &&
+            SchemeIndexer.TryParseRgba(_animPreviewColorRgba, out byte r, out byte g, out byte b, out byte a))
+        {
+            colorOv = (r, g, b, a);
+        }
+
+        var frame = HudAnimationSimulator.Evaluate(_simAnimDoc, _schemeIndex, evName, _animSimElapsed, colorOv);
+        Wireframe.SetAnimationFrame(frame, evName);
+    }
+
+    private void SimAnimSave_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var animPath = Path.Combine(_activeProjectRoot, "scripts", "toonhudanimations.txt");
+        var evName = GetSelectedAnimEventName();
+        var speed = GetSelectedAnimSpeed();
+        bool saved = HudAnimationSimulator.UpdateEventColorAndSpeed(animPath, evName, _animPreviewColorRgba, speed);
+        if (!saved)
+        {
+            ShowToast("Cambia primero el color o velocidad de la animación", ToastKind.Info);
+            return;
+        }
+
+        SimAnimSpeedCombo.SelectedIndex = 1; // reset relative speed multiplier back to 1.0x
+        ReloadSimAnimDocument();
+        RefreshAfterTokenEdit("scripts/toonhudanimations.txt");
+        ShowToast($"Animación {evName} guardada en toonhudanimations.txt", ToastKind.Success);
     }
 
     private void RestoreSingleElement_Click(object sender, RoutedEventArgs e)
@@ -1674,13 +2237,13 @@ public partial class MainWindow : Window
             double chatWidth = 300;
             if (avail > 800)
             {
-                double maxSideSum = Math.Max(420, avail - 60 - 12 - minCenter - chatWidth);
+                double maxSideSum = Math.Max(450, avail - 60 - 12 - minCenter - chatWidth);
                 double curSideSum = SidebarCol.ActualWidth + InspectorCol.ActualWidth;
                 if (curSideSum > maxSideSum && curSideSum > 0)
                 {
                     double ratio = maxSideSum / curSideSum;
                     SidebarCol.Width = new GridLength(Math.Max(190, Math.Round(SidebarCol.ActualWidth * ratio)));
-                    InspectorCol.Width = new GridLength(Math.Max(210, Math.Round(InspectorCol.ActualWidth * ratio)));
+                    InspectorCol.Width = new GridLength(Math.Max(260, Math.Round(InspectorCol.ActualWidth * ratio)));
                 }
             }
             AiSplitterCol.Width = new GridLength(4);
@@ -1829,6 +2392,124 @@ public partial class MainWindow : Window
         ApplyInspector_Click(this, new RoutedEventArgs());
     }
 
+    private string ResolveCustomElementTargetPath()
+    {
+        if (!_isCompositeHudView &&
+            !string.IsNullOrEmpty(_activeFilePath) &&
+            File.Exists(_activeFilePath) &&
+            _activeRelativePath?.EndsWith(".res", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return _activeFilePath;
+        }
+        return Path.Combine(_activeProjectRoot, "scripts", "hudlayout.res");
+    }
+
+    private void AddCustomBox_Click(object sender, RoutedEventArgs e) => CreateCustomElement("box");
+    private void AddCustomLabel_Click(object sender, RoutedEventArgs e) => CreateCustomElement("label");
+    private void AddCustomBar_Click(object sender, RoutedEventArgs e) => CreateCustomElement("bar");
+
+    private void CreateCustomElement(string kind)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        string targetPath = ResolveCustomElementTargetPath();
+        if (!File.Exists(targetPath))
+        {
+            ShowToast("No se encontró el archivo destino para agregar elementos", ToastKind.Warning);
+            return;
+        }
+
+        double cx = VguiLayoutSolver.GetVirtualWidth(_aspectRatio) / 2.0;
+        double cy = VguiLayoutSolver.VirtualHeight / 2.0;
+
+        (bool ok, string createdKey, string msg) = kind switch
+        {
+            "label" => HudCustomElementsService.AddCustomLabel(targetPath, "Mi Texto", cx, cy - 50),
+            "bar" => HudCustomElementsService.AddCustomAccentBar(targetPath, cx, cy + 40),
+            _ => HudCustomElementsService.AddCustomBox(targetPath, cx, cy)
+        };
+
+        if (!ok)
+        {
+            ShowToast(msg, ToastKind.Warning);
+            return;
+        }
+
+        FinishCustomElementMutation(targetPath, createdKey, msg, selectCreated: true);
+    }
+
+    private void ApplyBasicText_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedBox == null || string.IsNullOrEmpty(_activeProjectRoot)) return;
+        EnsureActiveDocForBox(_selectedBox);
+        if (string.IsNullOrEmpty(_activeFilePath) || !File.Exists(_activeFilePath)) return;
+
+        var newText = InspBasicLabelBox.Text.Trim();
+        if (!HudCustomElementsService.UpdateCustomLabelText(_activeFilePath, _selectedBox.SectionKey, newText))
+        {
+            ShowToast("No se pudo actualizar el texto del elemento", ToastKind.Warning);
+            return;
+        }
+
+        InspLabelText.Text = newText;
+        FinishCustomElementMutation(_activeFilePath, _selectedBox.SectionKey, "Texto actualizado", selectCreated: true);
+    }
+
+    private void DeleteCustomElement_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedBox == null || string.IsNullOrEmpty(_activeProjectRoot)) return;
+        EnsureActiveDocForBox(_selectedBox);
+        if (string.IsNullOrEmpty(_activeFilePath) || !File.Exists(_activeFilePath)) return;
+
+        var keyToDelete = _selectedBox.SectionKey;
+        if (!HudCustomElementsService.RemoveElement(_activeFilePath, keyToDelete))
+        {
+            ShowToast("Solo se pueden eliminar elementos personalizados agregados", ToastKind.Warning);
+            return;
+        }
+
+        _selectedBox = null;
+        Wireframe.SelectedKey = null;
+        ShowInspectorEmpty();
+        FinishCustomElementMutation(_activeFilePath, string.Empty, $"Elemento '{keyToDelete}' eliminado", selectCreated: false);
+    }
+
+    private void FinishCustomElementMutation(string targetPath, string selectKey, string toastMessage, bool selectCreated)
+    {
+        var fresh = File.ReadAllText(targetPath);
+        _undoStack.PushSnapshot(targetPath, fresh);
+
+        if (!_isCompositeHudView &&
+            !string.IsNullOrEmpty(_activeFilePath) &&
+            string.Equals(Path.GetFullPath(_activeFilePath), Path.GetFullPath(targetPath), StringComparison.OrdinalIgnoreCase))
+        {
+            CodeEditor.Text = fresh;
+            _activeVdfDoc = VdfParser.Parse(fresh, targetPath);
+        }
+
+        SetDirty(false);
+        UpdateModifiedBadge();
+        UpdateActiveTreeNodeModifiedFlag();
+        UpdateUndoRedoButtons();
+        RefreshSchemeAndFiles();
+        RefreshWireframeAndDiagnostics();
+
+        if (selectCreated && !string.IsNullOrEmpty(selectKey))
+        {
+            var pool = _isCompositeHudView
+                ? VguiLayoutSolver.SolveCompositeHud(_activeProjectRoot, _aspectRatio, _minmode)
+                : VguiLayoutSolver.SolveDocument(_activeProjectRoot, VdfParser.Parse(fresh, targetPath), _aspectRatio, _minmode);
+            var createdBox = pool.FirstOrDefault(b => b.SectionKey.Equals(selectKey, StringComparison.OrdinalIgnoreCase));
+            if (createdBox != null)
+            {
+                Wireframe.SelectedKey = createdBox.SectionKey;
+                Wireframe_BoxSelected(this, createdBox);
+            }
+        }
+
+        if (_netCon.IsConnected) _netCon.RequestReloadSchemeDebounced(60);
+        ShowToast(toastMessage, ToastKind.Success);
+    }
+
     private void UserGuidesPanel_GuideActionRequested(object? sender, string actionKey)
     {
         switch (actionKey)
@@ -1950,9 +2631,17 @@ public partial class MainWindow : Window
 
     private void FileTreeView_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (_suppressTreeSync) return;
+        if (_suppressTreeSync || _editorMode == HudEditorMode.BasicVisual) return;
         if (e.NewValue is FileTreeNode node && !node.IsDirectory && File.Exists(node.FullPath))
+        {
+            if (!_isCompositeHudView &&
+                !string.IsNullOrEmpty(_activeFilePath) &&
+                string.Equals(Path.GetFullPath(node.FullPath), Path.GetFullPath(_activeFilePath), StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
             OpenFile(node.FullPath);
+        }
     }
 
     private void SchemeListBox_DoubleClick(object sender, MouseButtonEventArgs e)
@@ -2024,6 +2713,95 @@ public partial class MainWindow : Window
     private async void SendReloadOnly_Click(object sender, RoutedEventArgs e) => await _netCon.SendCommandAsync("hud_reloadscheme");
     private async void ToggleTf2DrawTree_Click(object sender, RoutedEventArgs e) => await _netCon.SendCommandAsync("vgui_drawtree 1");
     private async void ToggleTf2Minmode_Click(object sender, RoutedEventArgs e) => await _netCon.SendCommandAsync("toggle cl_hud_minmode 0 1");
+
+    private void RefreshSoundDeployStatus()
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot))
+        {
+            HitsoundStatusText.Text = "Sin proyecto activo";
+            KillsoundStatusText.Text = "Sin proyecto activo";
+            return;
+        }
+
+        string Describe(Tf2SoundSlot slot)
+        {
+            var path = Tf2SoundDeployer.GetSlotAbsolutePath(_activeProjectRoot, slot);
+            if (!File.Exists(path)) return "Sin personalizar (usa sonido default de TF2)";
+            return Tf2SoundDeployer.ValidateWavFile(path).Summary;
+        }
+
+        HitsoundStatusText.Text = Describe(Tf2SoundSlot.Hitsound);
+        KillsoundStatusText.Text = Describe(Tf2SoundSlot.Killsound);
+    }
+
+    private void ImportHitsound_Click(object sender, RoutedEventArgs e) => ImportWavToSlot(Tf2SoundSlot.Hitsound);
+    private void ImportKillsound_Click(object sender, RoutedEventArgs e) => ImportWavToSlot(Tf2SoundSlot.Killsound);
+    private void PlayHitsound_Click(object sender, RoutedEventArgs e) => PlaySlotSound(Tf2SoundSlot.Hitsound);
+    private void PlayKillsound_Click(object sender, RoutedEventArgs e) => PlaySlotSound(Tf2SoundSlot.Killsound);
+    private void ClearHitsound_Click(object sender, RoutedEventArgs e) => ClearSlotSound(Tf2SoundSlot.Hitsound);
+    private void ClearKillsound_Click(object sender, RoutedEventArgs e) => ClearSlotSound(Tf2SoundSlot.Killsound);
+
+    private void ImportWavToSlot(Tf2SoundSlot slot)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = slot == Tf2SoundSlot.Hitsound ? "Seleccionar hitsound (.wav)" : "Seleccionar killsound (.wav)",
+            Filter = "Audio WAV (*.wav)|*.wav"
+        };
+        if (dlg.ShowDialog() != true) return;
+        InstallSoundFileToSlot(dlg.FileName, slot);
+    }
+
+    private void InstallSoundFileToSlot(string wavFilePath, Tf2SoundSlot slot)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var (ok, msg, val) = Tf2SoundDeployer.InstallSound(_activeProjectRoot, wavFilePath, slot);
+        RefreshSoundDeployStatus();
+        if (ok) RefreshSchemeAndFiles();
+        ShowToast(msg, ok && val.IsTf2Safe ? ToastKind.Success : ToastKind.Warning);
+    }
+
+    private void PlaySlotSound(Tf2SoundSlot slot)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var path = Tf2SoundDeployer.GetSlotAbsolutePath(_activeProjectRoot, slot);
+        if (!File.Exists(path))
+        {
+            ShowToast("Primero importa un archivo .wav para este espacio", ToastKind.Info);
+            return;
+        }
+        try
+        {
+            _wavPlayer.Stop();
+            _wavPlayer.Open(new Uri(path, UriKind.Absolute));
+            _wavPlayer.Play();
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"No se pudo reproducir el WAV: {ex.Message}", ToastKind.Warning);
+        }
+    }
+
+    private void ClearSlotSound(Tf2SoundSlot slot)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        if (Tf2SoundDeployer.RemoveSound(_activeProjectRoot, slot))
+        {
+            _wavPlayer.Stop();
+            RefreshSoundDeployStatus();
+            RefreshSchemeAndFiles();
+            ShowToast($"{Tf2SoundDeployer.GetSlotRelativePath(slot)} eliminado del HUD", ToastKind.Info);
+        }
+    }
+
+    private async void EnableHitsoundsNetCon_Click(object sender, RoutedEventArgs e)
+    {
+        await _netCon.SendCommandAsync("tf_dingalingaling 1");
+        await _netCon.SendCommandAsync("tf_dingalingaling_lasthit 1");
+        await _netCon.SendCommandAsync("snd_restart");
+        ShowToast("Comandos de Hitsound/Killsound enviados a TF2", ToastKind.Success);
+    }
 
     private async void SendCustomNetCon_Click(object sender, RoutedEventArgs e)
     {
@@ -2115,11 +2893,20 @@ public partial class MainWindow : Window
             Filter = "Archivo ZIP (*.zip)|*.zip"
         };
         if (dialog.ShowDialog() == true)
-        {
-            var (_, _, msg) = HudExporter.ExportToZip(_activeProjectRoot, dialog.FileName);
-            AppendNetConLog(msg);
+            ExportProjectZipToPath(dialog.FileName, showModal: true);
+    }
+
+    private (bool Success, string Message) ExportProjectZipToPath(string zipPath, bool showModal)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot) || !Directory.Exists(_activeProjectRoot))
+            return (false, "Sin proyecto activo.");
+        var (ok, _, msg) = HudExporter.ExportToZip(_activeProjectRoot, zipPath);
+        AppendNetConLog(msg);
+        if (showModal)
             MessageBox.Show(msg, "Exportar HUD (.ZIP)", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
+        else
+            ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
+        return (ok, msg);
     }
 
     private void ViewDiff_Click(object sender, RoutedEventArgs e)
@@ -2129,22 +2916,6 @@ public partial class MainWindow : Window
         var baseText = File.Exists(baseFile) ? File.ReadAllText(baseFile) : string.Empty;
         var win = new DiffPreviewWindow(_activeRelativePath, baseText, CodeEditor.Text) { Owner = this };
         win.ShowDialog();
-    }
-
-    private void ApplyPreset_Click(object sender, RoutedEventArgs e)
-    {
-        if (string.IsNullOrEmpty(_activeProjectRoot) || sender is not Button btn || btn.Tag is not string raw) return;
-        if (!Enum.TryParse<HudPresetKind>(raw, out var preset)) return;
-
-        var msg = HudLayoutPresets.ApplyPreset(_activeProjectRoot, preset);
-        AppendNetConLog(msg);
-        SetDirty(false);
-        RefreshSchemeAndFiles();
-        if (_activeFilePath != null && File.Exists(_activeFilePath))
-            OpenFile(_activeFilePath);
-        if (_netCon.IsConnected)
-            _netCon.RequestReloadSchemeDebounced();
-        ShowToast(msg, ToastKind.Info);
     }
 
     private void AppendNetConLog(string text)
@@ -2163,18 +2934,7 @@ public partial class MainWindow : Window
         if (!Directory.Exists(sampleProject) && Directory.Exists(_baseTemplateRoot))
             _projectManager?.CreateNewHudProject(_baseTemplateRoot, sampleProject, "mi-tf2hud", HudEditorMode.BasicVisual);
 
-        // 5. VS 2026 Start Hub (Recent HUDs + Comenzar)
-        ApplyTheme(true);
-        ShowStartHub();
-        await WaitForUiRenderAsync();
-        SaveVisualPng(Path.Combine(outDir, "05-start-hub-proyectos.png"));
-
-        // 6. New HUD Wizard (Nombre + Básica vs Avanzada)
-        StartHub.ShowWizard();
-        await WaitForUiRenderAsync();
-        SaveVisualPng(Path.Combine(outDir, "06-wizard-nuevo-hud.png"));
-
-        // Enter IDE workspace cleanly: load sampleProject in BasicVisual, preview base read-only for pristine shot 07
+        // 5 & 6 belong to Tf2HudIde.Launcher (--render-guide-hub); render IDE workspace screens directly
         EnterIdeWorkspace();
         var activeSample = Directory.Exists(sampleProject) ? sampleProject : _baseTemplateRoot;
         LoadProject(activeSample, HudEditorMode.BasicVisual);
@@ -2187,7 +2947,8 @@ public partial class MainWindow : Window
         }
         ShowCompositeHud();
         var compBoxes = VguiLayoutSolver.SolveCompositeHud(_activeProjectRoot, _aspectRatio, _minmode);
-        var healthPick = compBoxes.FirstOrDefault(b => b.SectionKey.Equals("G_PlayerStatusHealthValue", StringComparison.OrdinalIgnoreCase))
+        var healthPick = compBoxes.FirstOrDefault(b => b.SectionKey.Equals("PlayerStatusHealthValue", StringComparison.OrdinalIgnoreCase))
+                         ?? compBoxes.FirstOrDefault(b => b.SectionKey.Equals("G_PlayerStatusHealthValue", StringComparison.OrdinalIgnoreCase))
                          ?? compBoxes.FirstOrDefault(b => b.Visible && b.Width > 20 && b.Width < 500);
         if (healthPick != null)
         {
@@ -2301,6 +3062,10 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _animSimTimer.Stop();
+        _toastTimer.Stop();
+        _wavPlayer.Stop();
+        _wavPlayer.Close();
         _netCon.Dispose();
         base.OnClosed(e);
     }

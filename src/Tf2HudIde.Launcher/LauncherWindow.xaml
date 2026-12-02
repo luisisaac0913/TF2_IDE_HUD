@@ -73,9 +73,14 @@
                     </Border>
                 </StackPanel>
 
-                <TextBox x:Name="RecentFilterBox" Grid.Row="1" Style="{StaticResource DuoInputBox}"
-                         Margin="0,0,0,12" TextChanged="RecentFilterBox_TextChanged"
-                         ToolTip="Buscar proyecto reciente..."/>
+                <Grid Grid.Row="1" Margin="0,0,0,12">
+                    <TextBox x:Name="RecentFilterBox" Style="{StaticResource DuoInputBox}"
+                             TextChanged="RecentFilterBox_TextChanged"
+                             ToolTip="Buscar proyecto reciente..."/>
+                    <TextBlock x:Name="RecentFilterPlaceholder" Text="Buscar proyecto reciente..."
+                               FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                </Grid>
 
                 <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="RecentProjectsHost"/>

@@ -164,7 +164,7 @@
                 <ColumnDefinition Width="4"/>
                 <ColumnDefinition x:Name="CenterCol" Width="*" MinWidth="320"/>
                 <ColumnDefinition Width="4"/>
-                <ColumnDefinition x:Name="InspectorCol" Width="280" MinWidth="210"/>
+                <ColumnDefinition x:Name="InspectorCol" Width="280" MinWidth="260"/>
                 <ColumnDefinition x:Name="AiSplitterCol" Width="0"/>
                 <ColumnDefinition x:Name="AiChatCol" Width="0"/>
             </Grid.ColumnDefinitions>
@@ -187,8 +187,13 @@
                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
                     </RadioButton>
                     <RadioButton x:Name="NavTokens" Style="{StaticResource DuoActivityRailButton}"
-                                 Click="SidebarNav_Click" Tag="Tokens" ToolTip="Tokens Rápidos del HUD (G_*, Crosshairs, TVM)">
+                                 Click="SidebarNav_Click" Tag="Tokens" ToolTip="Diseño y Estilo (Paletas, Colores, Fuente, Zonas)">
                         <Path Data="{StaticResource IconTokens}" Width="20" Height="20" Stretch="Uniform"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                    </RadioButton>
+                    <RadioButton x:Name="NavAddElements" Style="{StaticResource DuoActivityRailButton}"
+                                 Click="SidebarNav_Click" Tag="AddElements" ToolTip="Agregar Elementos (Cajas, Textos, Barras, Mira)">
+                        <Path Data="{StaticResource IconPlus}" Width="20" Height="20" Stretch="Uniform"
                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
                     </RadioButton>
                     <RadioButton x:Name="NavScheme" Style="{StaticResource DuoActivityRailButton}"
@@ -197,7 +202,7 @@
                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
                     </RadioButton>
                     <RadioButton x:Name="NavDeploy" Style="{StaticResource DuoActivityRailButton}"
-                                 Click="SidebarNav_Click" Tag="Deploy" ToolTip="Despliegue tf/custom y Hot-Reload TF2">
+                                 Click="SidebarNav_Click" Tag="Deploy" ToolTip="TF2 y Audio (Juego, Sonidos .WAV, Rutas)">
                         <Path Data="{StaticResource IconDeploy}" Width="20" Height="20" Stretch="Uniform"
                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
                     </RadioButton>
@@ -278,20 +283,76 @@
                         </ScrollViewer>
                     </Grid>
 
-                    <!-- Panel: Tokens Rápidos del HUD -->
+                    <!-- Panel: Diseño y Estilo del HUD (Modularizado en 3 pestañas) -->
                     <Grid x:Name="SidebarTokens" Visibility="Collapsed" Margin="10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="DISEÑO Y ESTILO" FontSize="11.5" FontWeight="ExtraBold"
+                                   Foreground="{DynamicResource DuoGreenBrush}" Margin="2,2,0,8"/>
+
+                        <UniformGrid Grid.Row="1" Columns="3" Margin="0,0,0,8">
+                            <RadioButton x:Name="DesignTabPalettesBtn" Content="Paletas" Style="{StaticResource DuoPillToggle}"
+                                         GroupName="DesignSubTab" IsChecked="True" FontSize="10.5" Padding="4,4" Margin="0,0,3,0"
+                                         HorizontalContentAlignment="Center" Click="DesignSubTab_Click" Tag="Palettes"/>
+                            <RadioButton x:Name="DesignTabColorsBtn" Content="Colores" Style="{StaticResource DuoPillToggle}"
+                                         GroupName="DesignSubTab" FontSize="10.5" Padding="4,4" Margin="1.5,0"
+                                         HorizontalContentAlignment="Center" Click="DesignSubTab_Click" Tag="Colors"/>
+                            <RadioButton x:Name="DesignTabZonesBtn" Content="Zonas" Style="{StaticResource DuoPillToggle}"
+                                         GroupName="DesignSubTab" FontSize="10.5" Padding="4,4" Margin="3,0,0,0"
+                                         HorizontalContentAlignment="Center" Click="DesignSubTab_Click" Tag="Zones"/>
+                        </UniformGrid>
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="TokensHost"/>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- Panel: + Agregar Elementos al HUD -->
+                    <Grid x:Name="SidebarAddElements" Visibility="Collapsed" Margin="10">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <StackPanel Margin="2,2,0,8">
-                            <TextBlock Text="TOKENS RÁPIDOS DEL HUD" FontSize="11.5" FontWeight="ExtraBold"
-                                       Foreground="{DynamicResource DuoGreenBrush}"/>
-                            <TextBlock Text="Edita G_*, Crosshairs y Transparencia (TVM) con respaldo de la base."
-                                       TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"/>
+                            <TextBlock Text="+ AGREGAR ELEMENTOS" FontSize="11.5" FontWeight="ExtraBold"
+                                       Foreground="{DynamicResource DuoBlueBrush}"/>
+                            <TextBlock Text="Crea elementos visuales en 1 clic sin tocar código."
+                                       TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
                         </StackPanel>
+
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="TokensHost"/>
+                            <StackPanel>
+                                <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="Decoración y Textos Libres" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Se agregan a la vista actual o al HUD completo para moverlos y cambiar su color."
+                                                   TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,8"/>
+                                        <Button Style="{StaticResource DuoBlueButton}" Margin="0,0,0,6" Click="AddCustomBox_Click">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                                <Path Data="{StaticResource IconPlus}" Width="12" Height="12" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
+                                                <TextBlock Text="Caja Decorativa (Fondo)" FontSize="11"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource DuoGreenButton}" Margin="0,0,0,6" Click="AddCustomLabel_Click">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                                <Path Data="{StaticResource IconPlus}" Width="12" Height="12" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
+                                                <TextBlock Text="Texto Libre (Etiqueta)" FontSize="11"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource DuoPurpleButton}" Click="AddCustomBar_Click">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                                <Path Data="{StaticResource IconPlus}" Width="12" Height="12" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
+                                                <TextBlock Text="Barra de Color / Línea" FontSize="11"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel x:Name="AddElementsExtrasHost"/>
+                            </StackPanel>
                         </ScrollViewer>
                     </Grid>
 
@@ -326,60 +387,144 @@
                         </ListBox>
                     </Grid>
 
-                    <!-- Panel: TF2 Deploy & Hot-Reload -->
-                    <ScrollViewer x:Name="SidebarDeploy" Visibility="Collapsed" Margin="10" VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                            <TextBlock Text="DESPLIEGUE Y HOT-RELOAD TF2" FontSize="11.5" FontWeight="ExtraBold"
-                                       Foreground="{DynamicResource DuoBlueBrush}" Margin="2,2,0,8"/>
+                    <!-- Panel: TF2 y Audio (Modularizado en 3 pestañas) -->
+                    <Grid x:Name="SidebarDeploy" Visibility="Collapsed" Margin="10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="TF2 Y AUDIO" FontSize="11.5" FontWeight="ExtraBold"
+                                   Foreground="{DynamicResource DuoBlueBrush}" Margin="2,2,0,8"/>
 
-                            <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
-                                <StackPanel>
-                                    <TextBlock Text="Carpeta tf/custom" FontWeight="Bold" FontSize="12"/>
-                                    <TextBox x:Name="Tf2CustomPathBox" Style="{StaticResource DuoInputBox}" Margin="0,6,0,6"/>
-                                    <TextBlock Text="Nombre del HUD en custom:" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <TextBox x:Name="CustomHudNameBox" Style="{StaticResource DuoInputBox}" Text="tf2hud_dev" Margin="0,4,0,8"/>
-                                    <TextBlock x:Name="DeployStatusText" TextWrapping="Wrap" FontSize="11.5"
-                                               Foreground="{DynamicResource DuoYellowBrush}" Margin="0,0,0,8"/>
-                                    <Button Style="{StaticResource DuoBlueButton}" Click="LinkToTf2_Click" Margin="0,0,0,6">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Path Data="{StaticResource IconCheck}" Width="13" Height="13" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
-                                            <TextBlock Text="Vincular en tf/custom (Junction)"/>
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Style="{StaticResource DuoSecondaryButton}" Click="CreateWorkCopy_Click">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Path Data="{StaticResource IconReset}" Width="13" Height="13" Stretch="Uniform" Fill="{DynamicResource DuoGreenBrush}" Margin="0,0,6,0"/>
-                                            <TextBlock Text="Nueva copia desde Plantilla Base"/>
-                                        </StackPanel>
-                                    </Button>
-                                </StackPanel>
-                            </Border>
+                        <UniformGrid Grid.Row="1" Columns="3" Margin="0,0,0,8">
+                            <RadioButton x:Name="DeployTabGameBtn" Content="Juego" Style="{StaticResource DuoPillToggle}"
+                                         GroupName="DeploySubTab" IsChecked="True" FontSize="10.5" Padding="4,4" Margin="0,0,3,0"
+                                         HorizontalContentAlignment="Center" Click="DeploySubTab_Click" Tag="Game"/>
+                            <RadioButton x:Name="DeployTabAudioBtn" Content="Sonidos" Style="{StaticResource DuoPillToggle}"
+                                         GroupName="DeploySubTab" FontSize="10.5" Padding="4,4" Margin="1.5,0"
+                                         HorizontalContentAlignment="Center" Click="DeploySubTab_Click" Tag="Audio"/>
+                            <RadioButton x:Name="DeployTabPathsBtn" Content="Rutas" Style="{StaticResource DuoPillToggle}"
+                                         GroupName="DeploySubTab" FontSize="10.5" Padding="4,4" Margin="3,0,0,0"
+                                         HorizontalContentAlignment="Center" Click="DeploySubTab_Click" Tag="Paths"/>
+                        </UniformGrid>
 
-                            <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
-                                <StackPanel>
-                                    <TextBlock Text="TF2 NetCon (-netconport)" FontWeight="Bold" FontSize="12"/>
-                                    <TextBlock Text="En Steam -> TF2 -> Parámetros de lanzamiento agrega: -netconport 2121"
-                                               TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,8"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <TextBlock Text="Puerto:" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="12"/>
-                                        <TextBox x:Name="NetConPortBox" Style="{StaticResource DuoInputBox}" Text="2121" Width="80"/>
-                                    </StackPanel>
-                                    <Button Style="{StaticResource DuoGreenButton}" Click="SendReloadOnly_Click" Margin="0,0,0,6">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Path Data="{StaticResource IconReload}" Width="13" Height="13" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
-                                            <TextBlock Text="Enviar hud_reloadscheme"/>
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <!-- TAB 1: JUEGO -->
+                                <StackPanel x:Name="DeployGamePanel">
+                                    <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Probar en Team Fortress 2" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
+                                            <TextBlock x:Name="DeployStatusText" TextWrapping="Wrap" FontSize="11.5"
+                                                       Foreground="{DynamicResource DuoYellowBrush}" Margin="0,0,0,8"/>
+                                            <Button Style="{StaticResource DuoBlueButton}" Click="LinkToTf2_Click" Margin="0,0,0,6">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconCheck}" Width="13" Height="13" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
+                                                    <TextBlock Text="Vincular en tf/custom"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button Style="{StaticResource DuoGreenButton}" Click="SendReloadOnly_Click" Margin="0,0,0,6">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconReload}" Width="13" Height="13" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
+                                                    <TextBlock Text="Recargar HUD en TF2"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button Style="{StaticResource DuoSecondaryButton}" Click="CreateWorkCopy_Click">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconReset}" Width="13" Height="13" Stretch="Uniform" Fill="{DynamicResource DuoGreenBrush}" Margin="0,0,6,0"/>
+                                                    <TextBlock Text="Nueva copia limpia"/>
+                                                </StackPanel>
+                                            </Button>
                                         </StackPanel>
-                                    </Button>
-                                    <Button Style="{StaticResource DuoPurpleButton}" Click="ToggleTf2DrawTree_Click" Margin="0,0,0,6">
-                                        <TextBlock Text="vgui_drawtree 1 (TF2)"/>
-                                    </Button>
-                                    <Button Style="{StaticResource DuoSecondaryButton}" Click="ToggleTf2Minmode_Click">
-                                        <TextBlock Text="toggle cl_hud_minmode (TF2)"/>
-                                    </Button>
+                                    </Border>
+
+                                    <Border x:Name="AdvancedDeployToolsCard" Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Herramientas NetCon (-netconport)" FontWeight="Bold" FontSize="12"/>
+                                            <TextBlock Text="En Steam -> TF2 -> Parámetros de lanzamiento agrega: -netconport 2121"
+                                                       TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,8"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                                <TextBlock Text="Puerto:" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="12"/>
+                                                <TextBox x:Name="NetConPortBox" Style="{StaticResource DuoInputBox}" Text="2121" Width="80"/>
+                                            </StackPanel>
+                                            <Button Style="{StaticResource DuoPurpleButton}" Click="ToggleTf2DrawTree_Click" Margin="0,0,0,6">
+                                                <TextBlock Text="vgui_drawtree 1 (TF2)"/>
+                                            </Button>
+                                            <Button Style="{StaticResource DuoSecondaryButton}" Click="ToggleTf2Minmode_Click">
+                                                <TextBlock Text="toggle cl_hud_minmode (TF2)"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </ScrollViewer>
+
+                                <!-- TAB 2: SONIDOS .WAV -->
+                                <StackPanel x:Name="DeployAudioPanel" Visibility="Collapsed">
+                                    <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Hitsounds y Killsounds (.WAV)" FontWeight="Bold" FontSize="12"
+                                                       Foreground="{DynamicResource DuoOrangeBrush}"/>
+                                            <TextBlock Text="Copia audios PCM 16-bit en sound/ui/ de tu HUD sin configuraciones difíciles."
+                                                       TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,8"/>
+
+                                            <TextBlock Text="Hitsound (al hacer daño)" FontWeight="SemiBold" FontSize="11.5"/>
+                                            <TextBlock x:Name="HitsoundStatusText" Text="Sin personalizar" FontSize="10.5"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                                            <WrapPanel Margin="0,0,0,8">
+                                                <Button Style="{StaticResource DuoBlueButton}" Content="Elegir .WAV" Padding="8,4" FontSize="11" Margin="0,0,4,2" Click="ImportHitsound_Click"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="▶ Probar" Padding="8,4" FontSize="11" Margin="0,0,4,2" Click="PlayHitsound_Click"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="✕" Padding="7,4" FontSize="11" Margin="0,0,0,2" Click="ClearHitsound_Click" ToolTip="Eliminar hitsound.wav del HUD"/>
+                                            </WrapPanel>
+
+                                            <TextBlock Text="Killsound (al eliminar)" FontWeight="SemiBold" FontSize="11.5"/>
+                                            <TextBlock x:Name="KillsoundStatusText" Text="Sin personalizar" FontSize="10.5"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                                            <WrapPanel Margin="0,0,0,8">
+                                                <Button Style="{StaticResource DuoGreenButton}" Content="Elegir .WAV" Padding="8,4" FontSize="11" Margin="0,0,4,2" Click="ImportKillsound_Click"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="▶ Probar" Padding="8,4" FontSize="11" Margin="0,0,4,2" Click="PlayKillsound_Click"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="✕" Padding="7,4" FontSize="11" Margin="0,0,0,2" Click="ClearKillsound_Click" ToolTip="Eliminar killsound.wav del HUD"/>
+                                            </WrapPanel>
+
+                                            <Button Style="{StaticResource DuoSecondaryButton}" Padding="8,4" FontSize="11"
+                                                    Click="EnableHitsoundsNetCon_Click"
+                                                    ToolTip="Envía tf_dingalingaling 1 y tf_dingalingaling_lasthit 1 a TF2 por NetCon">
+                                                <TextBlock Text="Activar dingaling en TF2"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- TAB 3: RUTAS -->
+                                <StackPanel x:Name="DeployPathsPanel" Visibility="Collapsed">
+                                    <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Carpeta tf/custom" FontWeight="Bold" FontSize="12"/>
+                                            <TextBox x:Name="Tf2CustomPathBox" Style="{StaticResource DuoInputBox}" Margin="0,6,0,6"/>
+                                            <TextBlock Text="Nombre del HUD en custom:" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <TextBox x:Name="CustomHudNameBox" Style="{StaticResource DuoInputBox}" Text="tf2hud_dev" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Carpeta Local de TF2 (tf/)" FontWeight="Bold" FontSize="12"/>
+                                            <TextBlock Text="Usada para leer mapas VPK y fuentes oficiales .ttf del juego."
+                                                       TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,6"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox x:Name="Tf2DirBox" Style="{StaticResource DuoInputBox}" IsReadOnly="True" FontSize="11"/>
+                                                <Button Grid.Column="1" Style="{StaticResource DuoSecondaryButton}" Content="..." Padding="8,4" Margin="4,0,0,0"
+                                                        Click="PickTf2Dir_Click" ToolTip="Seleccionar carpeta tf/ de Team Fortress 2"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
                 </Grid>
             </Border>
 
@@ -482,24 +627,19 @@
                 <!-- Basic Visual Mode Quick Zone Strip -->
                 <Border x:Name="BasicZoneBar" Grid.Row="1" Visibility="Collapsed"
                         Background="{DynamicResource BgSurfaceAltBrush}"
-                        BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="0,0,0,1.5" Padding="8,4">
+                        BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="0,0,0,1.5" Padding="8,5">
                     <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="VISTA:" FontSize="10" FontWeight="ExtraBold"
-                                   Foreground="{DynamicResource DuoGreenBrush}" VerticalAlignment="Center" Margin="2,0,5,0"/>
-                        <Button x:Name="BtnAllHudZone" Style="{StaticResource DuoBlueButton}" FontSize="11" Padding="9,3" Margin="1.5" Content="Todo el HUD" Click="AllHudZone_Click"/>
-                        <Button Style="{StaticResource DuoSecondaryButton}" FontSize="11" Padding="7,3" Margin="1.5" Content="Salud" Click="BasicZone_Click" Tag="resource/ui/hudplayerhealth.res"/>
-                        <Button Style="{StaticResource DuoSecondaryButton}" FontSize="11" Padding="7,3" Margin="1.5" Content="Munición" Click="BasicZone_Click" Tag="resource/ui/hudammoweapons.res"/>
-                        <Button Style="{StaticResource DuoSecondaryButton}" FontSize="11" Padding="7,3" Margin="1.5" Content="Über" Click="BasicZone_Click" Tag="resource/ui/hudmediccharge.res"/>
-                        <Button Style="{StaticResource DuoSecondaryButton}" FontSize="11" Padding="7,3" Margin="1.5" Content="Daño" Click="BasicZone_Click" Tag="resource/ui/huddamageaccount.res"/>
-                        <Button Style="{StaticResource DuoSecondaryButton}" FontSize="11" Padding="7,3" Margin="1.5" Content="Killfeed" Click="BasicZone_Click" Tag="scripts/hudlayout.res"/>
-                        <Button Style="{StaticResource DuoSecondaryButton}" FontSize="11" Padding="7,3" Margin="1.5" Content="TargetID" Click="BasicZone_Click" Tag="resource/ui/targetid.res"/>
-                        <Button Style="{StaticResource DuoSecondaryButton}" FontSize="11" Padding="7,3" Margin="1.5" Content="Scoreboard" Click="BasicZone_Click" Tag="resource/ui/scoreboard.res"/>
-                        <Button Style="{StaticResource DuoSecondaryButton}" FontSize="11" Padding="7,3" Margin="1.5" Content="Menú" Click="BasicZone_Click" Tag="resource/ui/mainmenuoverride.res"/>
-                        <TextBlock Text="ESTILOS:" FontSize="10" FontWeight="ExtraBold"
-                                   Foreground="{DynamicResource DuoPurpleBrush}" VerticalAlignment="Center" Margin="8,0,4,0"/>
-                        <Button Style="{StaticResource DuoPurpleButton}" FontSize="11" Padding="8,3" Margin="1.5" Content="Clásico" Click="ApplyPreset_Click" Tag="ClassicCorners"/>
-                        <Button Style="{StaticResource DuoPurpleButton}" FontSize="11" Padding="8,3" Margin="1.5" Content="Competitivo" Click="ApplyPreset_Click" Tag="CompetitiveCentered"/>
-                        <Button Style="{StaticResource DuoPurpleButton}" FontSize="11" Padding="8,3" Margin="1.5" Content="Minimalista" Click="ApplyPreset_Click" Tag="MinimalCompact"/>
+                                   Foreground="{DynamicResource DuoGreenBrush}" VerticalAlignment="Center" Margin="2,0,6,0"/>
+                        <RadioButton x:Name="ZoneAllBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" IsChecked="True" FontSize="11" Padding="9,3" Margin="2" Content="Todo el HUD" Click="AllHudZone_Click" Tag="AllHud"/>
+                        <RadioButton x:Name="ZoneHealthBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Salud" Click="BasicZone_Click" Tag="resource/ui/hudplayerhealth.res"/>
+                        <RadioButton x:Name="ZoneAmmoBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Munición" Click="BasicZone_Click" Tag="resource/ui/hudammoweapons.res"/>
+                        <RadioButton x:Name="ZoneUberBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Über" Click="BasicZone_Click" Tag="resource/ui/hudmediccharge.res"/>
+                        <RadioButton x:Name="ZoneDamageBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Daño" Click="BasicZone_Click" Tag="resource/ui/huddamageaccount.res"/>
+                        <RadioButton x:Name="ZoneKillfeedBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Killfeed" Click="BasicZone_Click" Tag="scripts/hudlayout.res"/>
+                        <RadioButton x:Name="ZoneTargetBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="TargetID" Click="BasicZone_Click" Tag="resource/ui/targetid.res"/>
+                        <RadioButton x:Name="ZoneScoreboardBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Scoreboard" Click="BasicZone_Click" Tag="resource/ui/scoreboard.res"/>
+                        <RadioButton x:Name="ZoneMenuBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Menú" Click="BasicZone_Click" Tag="resource/ui/mainmenuoverride.res"/>
                     </WrapPanel>
                 </Border>
 
@@ -521,26 +661,117 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <!-- Canvas Simulator + Backdrop + Center Crosshair Toolbar -->
+                        <!-- Canvas Simulator + Backdrop + Team + Live Animation + Center Crosshair Toolbar -->
                         <Border Grid.Row="0" Background="{DynamicResource BgSurfaceAltBrush}"
                                 BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="0,0,0,1" Padding="8,4">
                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="ESTADO:" FontSize="10" FontWeight="ExtraBold"
-                                           Foreground="{DynamicResource DuoBlueBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <RadioButton x:Name="SimNormalBtn" Content="Normal" Style="{StaticResource DuoPillToggle}" GroupName="SimState" IsChecked="True" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="Normal"/>
-                                <RadioButton x:Name="SimLowHpBtn" Content="Vida Crítica" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="LowHealth"/>
-                                <RadioButton x:Name="SimOverhealBtn" Content="Overheal" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="Overheal"/>
-                                <RadioButton x:Name="SimUberBtn" Content="Über 100%" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="7,2" Margin="1.5" Click="SimState_Click" Tag="UberReady"/>
+                                <ToggleButton x:Name="ScenePopoverBtn" Style="{StaticResource DuoPillToggle}"
+                                              FontSize="11" Padding="10,4" Margin="0,1,6,1" Click="ScenePopoverBtn_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconSliders}" Width="12" Height="12" Stretch="Uniform"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Margin="0,0,6,0"/>
+                                        <TextBlock x:Name="SceneSummaryText" Text="Escena: Normal · RED · Cuadrícula"/>
+                                        <Path Data="{StaticResource IconChevronDown}" Width="10" Height="10" Stretch="Uniform"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Margin="6,1,0,0"/>
+                                    </StackPanel>
+                                </ToggleButton>
 
-                                <TextBlock Text="FONDO:" FontSize="10" FontWeight="ExtraBold"
-                                           Foreground="{DynamicResource DuoPurpleBrush}" VerticalAlignment="Center" Margin="8,0,4,0"/>
-                                <RadioButton x:Name="BgGridBtn" Content="Cuadrícula" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" IsChecked="True" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="Grid"/>
-                                <RadioButton x:Name="BgSkyBtn" Content="Claro" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="BrightSky"/>
-                                <RadioButton x:Name="BgDarkBtn" Content="Oscuro" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="7,2" Margin="1.5" Click="Backdrop_Click" Tag="DarkMap"/>
+                                <Popup x:Name="ScenePopup" IsOpen="{Binding IsChecked, ElementName=ScenePopoverBtn, Mode=TwoWay}"
+                                       PlacementTarget="{Binding ElementName=ScenePopoverBtn}" Placement="Bottom"
+                                       StaysOpen="True" AllowsTransparency="True">
+                                    <Border Background="{DynamicResource BgSurfaceBrush}"
+                                            BorderBrush="{DynamicResource BorderBrushStrong}" BorderThickness="1.5"
+                                            CornerRadius="12" Padding="12" Margin="0,4,0,0" MinWidth="320">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,6">
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource DuoSecondaryButton}" Content="Listo"
+                                                        FontSize="10" Padding="8,2" Click="CloseCanvasPopups_Click"/>
+                                                <TextBlock Text="ESTADO DEL JUGADOR" FontSize="10" FontWeight="ExtraBold"
+                                                           Foreground="{DynamicResource DuoBlueBrush}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <WrapPanel Margin="0,0,0,10">
+                                                <RadioButton x:Name="SimNormalBtn" Content="Normal" Style="{StaticResource DuoPillToggle}" GroupName="SimState" IsChecked="True" FontSize="10.5" Padding="8,3" Margin="2" Click="SimState_Click" Tag="Normal"/>
+                                                <RadioButton x:Name="SimLowHpBtn" Content="Vida Crítica" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="8,3" Margin="2" Click="SimState_Click" Tag="LowHealth"/>
+                                                <RadioButton x:Name="SimOverhealBtn" Content="Overheal" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="8,3" Margin="2" Click="SimState_Click" Tag="Overheal"/>
+                                                <RadioButton x:Name="SimUberBtn" Content="Über 100%" Style="{StaticResource DuoPillToggle}" GroupName="SimState" FontSize="10.5" Padding="8,3" Margin="2" Click="SimState_Click" Tag="UberReady"/>
+                                            </WrapPanel>
 
-                                <ToggleButton x:Name="CenterCrosshairToggle" Content="+ Mira Centro" Style="{StaticResource DuoPillToggle}"
-                                              FontSize="10.5" Padding="7,2" Margin="6,1.5,1.5,1.5" Click="CenterCrosshairToggle_Click"
-                                              ToolTip="Mostrar la Mira Principal en el centro exacto del lienzo"/>
+                                            <TextBlock Text="EQUIPO Y MIRA" FontSize="10" FontWeight="ExtraBold"
+                                                       Foreground="{DynamicResource DuoRedBrush}" Margin="0,0,0,5"/>
+                                            <WrapPanel Margin="0,0,0,10">
+                                                <RadioButton x:Name="TeamRedBtn" Content="RED" Style="{StaticResource DuoPillToggle}" GroupName="TeamPreview" IsChecked="True" FontSize="10.5" Padding="8,3" Margin="2" Click="TeamPreview_Click" Tag="Red"/>
+                                                <RadioButton x:Name="TeamBlueBtn" Content="BLU" Style="{StaticResource DuoPillToggle}" GroupName="TeamPreview" FontSize="10.5" Padding="8,3" Margin="2" Click="TeamPreview_Click" Tag="Blue"/>
+                                                <ToggleButton x:Name="CenterCrosshairToggle" Content="+ Mira Centro" Style="{StaticResource DuoPillToggle}"
+                                                              FontSize="10.5" Padding="8,3" Margin="6,2,2,2" Click="CenterCrosshairToggle_Click"
+                                                              ToolTip="Mostrar la Mira Principal en el centro exacto del lienzo"/>
+                                            </WrapPanel>
+
+                                            <TextBlock Text="FONDO DE MAPA" FontSize="10" FontWeight="ExtraBold"
+                                                       Foreground="{DynamicResource DuoPurpleBrush}" Margin="0,0,0,5"/>
+                                            <WrapPanel>
+                                                <RadioButton x:Name="BgGridBtn" Content="Cuadrícula" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" IsChecked="True" FontSize="10.5" Padding="8,3" Margin="2" Click="Backdrop_Click" Tag="Grid"/>
+                                                <RadioButton x:Name="BgSkyBtn" Content="Claro" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="8,3" Margin="2" Click="Backdrop_Click" Tag="BrightSky"/>
+                                                <RadioButton x:Name="BgDarkBtn" Content="Oscuro" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="8,3" Margin="2" Click="Backdrop_Click" Tag="DarkMap"/>
+                                                <RadioButton x:Name="BgUpwardBtn" Content="pl_upward" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="8,3" Margin="2" Click="Backdrop_Click" Tag="MapUpward"/>
+                                                <RadioButton x:Name="BgBadlandsBtn" Content="cp_badlands" Style="{StaticResource DuoPillToggle}" GroupName="Backdrop" FontSize="10.5" Padding="8,3" Margin="2" Click="Backdrop_Click" Tag="MapBadlands"/>
+                                                <Button x:Name="CanvasTf2DirBtn" Content="Carpeta tf/" Style="{StaticResource DuoSecondaryButton}" FontSize="10" Padding="7,3" Margin="4,2,2,2"
+                                                        Click="PickTf2Dir_Click" ToolTip="Configurar ruta local de Team Fortress 2 (tf/)"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </Popup>
+
+                                <ToggleButton x:Name="SimAnimPlayBtn" Content="▶ Simular" Style="{StaticResource DuoPillToggle}"
+                                              FontSize="11" Padding="10,4" Margin="0,1,6,1" Click="SimAnimPlay_Click"/>
+
+                                <ToggleButton x:Name="AnimPopoverBtn" Style="{StaticResource DuoPillToggle}"
+                                              FontSize="11" Padding="9,4" Margin="0,1,0,1" Click="AnimPopoverBtn_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconGear}" Width="12" Height="12" Stretch="Uniform"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Margin="0,0,5,0"/>
+                                        <TextBlock Text="Animación"/>
+                                        <Path Data="{StaticResource IconChevronDown}" Width="10" Height="10" Stretch="Uniform"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Margin="5,1,0,0"/>
+                                    </StackPanel>
+                                </ToggleButton>
+
+                                <Popup x:Name="AnimPopup" IsOpen="{Binding IsChecked, ElementName=AnimPopoverBtn, Mode=TwoWay}"
+                                       PlacementTarget="{Binding ElementName=AnimPopoverBtn}" Placement="Bottom"
+                                       StaysOpen="True" AllowsTransparency="True">
+                                    <Border Background="{DynamicResource BgSurfaceBrush}"
+                                            BorderBrush="{DynamicResource BorderBrushStrong}" BorderThickness="1.5"
+                                            CornerRadius="12" Padding="12" Margin="0,4,0,0" MinWidth="270">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,6">
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource DuoSecondaryButton}" Content="Cerrar"
+                                                        FontSize="10" Padding="8,2" Click="CloseCanvasPopups_Click"/>
+                                                <TextBlock Text="ANIMACIÓN EN VIVO" FontSize="10" FontWeight="ExtraBold"
+                                                           Foreground="{DynamicResource DuoGreenBrush}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <TextBlock Text="Evento (toonhudanimations.txt)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,3"/>
+                                            <ComboBox x:Name="SimAnimEventCombo" FontSize="11" Margin="0,0,0,8"
+                                                      SelectionChanged="SimAnimEventCombo_SelectionChanged"/>
+
+                                            <Grid Margin="0,0,0,10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                                    <TextBlock Text="Velocidad" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,3"/>
+                                                    <ComboBox x:Name="SimAnimSpeedCombo" FontSize="11"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1">
+                                                    <TextBlock Text="Color" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,3"/>
+                                                    <controls:DuoColorPickerControl x:Name="SimAnimColorPicker" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Button Style="{StaticResource DuoGreenButton}" Content="Guardar cambios en animación" FontSize="11" Padding="10,5"
+                                                    Click="SimAnimSave_Click" ToolTip="Guarda color y velocidad en scripts/toonhudanimations.txt"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Popup>
                             </WrapPanel>
                         </Border>
 
@@ -641,16 +872,34 @@
                                                 Content="+ Más grande" Click="ScaleElement_Click" Tag="1.15"/>
                                     </Grid>
 
+                                    <StackPanel x:Name="BasicCustomTextRow" Visibility="Collapsed" Margin="0,0,0,8">
+                                        <TextBlock Text="Texto visible" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="InspBasicLabelBox" Style="{StaticResource DuoInputBox}" Margin="0,0,6,0"/>
+                                            <Button Grid.Column="1" Style="{StaticResource DuoBlueButton}" Padding="10,4" Content="OK"
+                                                    Click="ApplyBasicText_Click" ToolTip="Actualizar texto de la etiqueta"/>
+                                        </Grid>
+                                    </StackPanel>
+
                                     <CheckBox x:Name="InspBasicVisible" Content="Mostrar elemento en pantalla"
                                               Foreground="{DynamicResource TextPrimaryBrush}" Click="BasicVisible_Click" Margin="0,0,0,8"/>
 
-                                    <Button Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="8,5" Click="RestoreSingleElement_Click"
+                                    <Button x:Name="RestoreSingleElementBtn" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="8,5" Click="RestoreSingleElement_Click"
                                             ToolTip="Devolver únicamente este elemento (y su sombra) a la posición y tamaño originales">
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                             <Path Data="{StaticResource IconReset}" Width="12" Height="12" Stretch="Uniform"
                                                   Fill="{DynamicResource DuoOrangeBrush}" Margin="0,0,6,0"/>
                                             <TextBlock Text="Restaurar solo este elemento" FontSize="11.5"/>
                                         </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="DeleteCustomElementBtn" Visibility="Collapsed" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="8,5" Margin="0,6,0,0"
+                                            Click="DeleteCustomElement_Click" ToolTip="Eliminar este elemento personalizado del HUD">
+                                        <TextBlock Text="Eliminar elemento agregado" FontSize="11.5" Foreground="{DynamicResource DuoRedBrush}" FontWeight="Bold"/>
                                     </Button>
                                 </StackPanel>
                             </Border>

@@ -118,6 +118,17 @@ public sealed class HudProjectManager
         if (!Directory.Exists(templateRoot))
             return (false, $"No se encontró la plantilla base en '{templateRoot}'.", null);
 
+        if (string.IsNullOrWhiteSpace(destinationRoot))
+            return (false, "La carpeta destino no es válida.", null);
+
+        var fullTpl = System.IO.Path.GetFullPath(templateRoot).TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+        var fullDest = System.IO.Path.GetFullPath(destinationRoot).TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+        if (fullDest.StartsWith(fullTpl, StringComparison.OrdinalIgnoreCase) ||
+            fullTpl.StartsWith(fullDest, StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, "La carpeta destino no puede sobrescribir ni contener la plantilla base de solo lectura.", null);
+        }
+
         var (ok, copyMsg) = Tf2CustomDeployer.CopyTemplateToWorkspace(templateRoot, destinationRoot);
         if (!ok)
             return (false, copyMsg, null);
@@ -189,8 +200,16 @@ public sealed class HudProjectManager
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
         var invalid = System.IO.Path.GetInvalidFileNameChars();
-        var cleaned = new string(raw.Trim().Where(c => !invalid.Contains(c) && c != '"').ToArray());
-        return cleaned.Trim();
+        var cleaned = new string(raw.Trim().Where(c => !invalid.Contains(c) && c != '"').ToArray()).Trim().Trim('.');
+        if (string.IsNullOrWhiteSpace(cleaned)) return string.Empty;
+
+        string[] reserved =
+        [
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        ];
+        return reserved.Contains(cleaned, StringComparer.OrdinalIgnoreCase) ? cleaned + "_hud" : cleaned;
     }
 
     public static (bool Success, string Message) InitializeLocalGitRepo(string projectRoot)
@@ -205,9 +224,25 @@ public sealed class HudProjectManager
         try
         {
             File.WriteAllText(System.IO.Path.Combine(projectRoot, ".gitignore"), "*.zip\r\n*.log\r\nThumbs.db\r\n.DS_Store\r\n");
-            RunGit(gitExe, "init -b main", projectRoot);
-            RunGit(gitExe, "add .", projectRoot);
-            RunGit(gitExe, "commit -m \"Initial HUD commit\"", projectRoot);
+            var (initCode, initOut) = RunGit(gitExe, "init -b main", projectRoot);
+            if (initCode != 0)
+                return (false, $"Error en git init ({initCode}): {initOut}".Trim());
+
+            var (addCode, addOut) = RunGit(gitExe, "add .", projectRoot);
+            if (addCode != 0)
+                return (false, $"Error en git add ({addCode}): {addOut}".Trim());
+
+            var (commitCode, commitOut) = RunGit(gitExe, "commit -m \"Initial HUD commit\"", projectRoot);
+            if (commitCode != 0)
+            {
+                // Fallback author identity when local machine has no global user.name/user.email configured
+                (commitCode, commitOut) = RunGit(gitExe,
+                    "-c user.name=\"TF2 HUD Studio\" -c user.email=\"hud@local\" commit -m \"Initial HUD commit\"",
+                    projectRoot);
+                if (commitCode != 0)
+                    return (false, $"Git inicializado, pero falló commit inicial ({commitCode}): {commitOut}".Trim());
+            }
+
             return (true, "Repositorio Git local inicializado en rama main.");
         }
         catch (Exception ex)
@@ -216,7 +251,7 @@ public sealed class HudProjectManager
         }
     }
 
-    private static void RunGit(string gitExe, string args, string workDir)
+    private static (int ExitCode, string Output) RunGit(string gitExe, string args, string workDir)
     {
         var psi = new System.Diagnostics.ProcessStartInfo
         {
@@ -229,10 +264,11 @@ public sealed class HudProjectManager
             CreateNoWindow = true
         };
         using var p = System.Diagnostics.Process.Start(psi);
-        if (p == null) return;
+        if (p == null) return (-1, "No se pudo iniciar git.exe");
         var errTask = p.StandardError.ReadToEndAsync();
-        _ = p.StandardOutput.ReadToEnd();
-        errTask.GetAwaiter().GetResult();
+        string stdout = p.StandardOutput.ReadToEnd();
+        string stderr = errTask.GetAwaiter().GetResult();
         p.WaitForExit();
+        return (p.ExitCode, string.Join(" ", new[] { stdout, stderr }.Where(s => !string.IsNullOrWhiteSpace(s))));
     }
 }
