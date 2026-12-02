@@ -4,6 +4,7 @@ using Tf2HudIde.Core.Assets;
 using Tf2HudIde.Core.Bridge;
 using Tf2HudIde.Core.Editing;
 using Tf2HudIde.Core.Layout;
+using Tf2HudIde.Core.Models3D;
 using Tf2HudIde.Core.Packaging;
 using Tf2HudIde.Core.Presets;
 using Tf2HudIde.Core.Projects;
@@ -36,6 +37,7 @@ internal static class Program
         RunSuite("LauncherAndUpdaterTests (CLI launch options, GitHub commits/releases, HUD git init)", () => TestLauncherAndUpdater(templateRoot));
         RunSuite("Tf2FidelityAndAssetsTests (VPK reader, VTF encoder, Anim sim, Scoreboard/Menu presets, WAV)", () => TestTf2FidelityAndAssets(templateRoot));
         RunSuite("NextLevelRenderingTests (Borders, VGUI properties, TF2 localization, VPK sprites)", () => TestNextLevelRendering(templateRoot));
+        RunSuite("CreatorStudioV5Tests (Minimal starter, Unified blocks, 4 Master Colors, Property intersection, 3D Models & VPK)", () => TestCreatorStudioV5(templateRoot));
         RunSuite("WhatIfAdversarialTests (Edge cases, corrupt inputs, empty workspace, security & recovery)", () => TestWhatIfAdversarial(templateRoot));
 
         Console.WriteLine();
@@ -1011,6 +1013,189 @@ internal static class Program
             {
                 Content = new StringContent("{\"message\":\"internal error\"}")
             });
+    }
+
+    private static void TestCreatorStudioV5(string templateRoot)
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "tf2ide_v5_test_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            Directory.CreateDirectory(tempRoot);
+            var pm = new HudProjectManager(tempRoot);
+
+            // 1. MinimalClean starter template vs StandardVisual
+            var minHudDir = Path.Combine(tempRoot, "MinimalHud");
+            var (okMin, _, _) = pm.CreateNewHudProject(templateRoot, minHudDir, "MinimalHud", HudEditorMode.BasicVisual, HudStarterTemplate.MinimalClean);
+            Assert(okMin, "CreateNewHudProject(MinimalClean) succeeds");
+            var minHealth = File.ReadAllText(Path.Combine(minHudDir, "resource", "ui", "hudplayerhealth.res"));
+            var minHealthDoc = VdfParser.Parse(minHealth);
+            var hitmarkerSec = minHealthDoc.PrimarySection?.FindSectionRecursive("Hitmarker");
+            Assert(hitmarkerSec != null && hitmarkerSec.GetValue("visible") == "0", "MinimalClean hides secondary Hitmarker overlay cleanly");
+
+            // 2. Unified Basic Blocks filter hides Shadow / BG / RecIndicator while keeping primary blocks
+            var rawComposite = VguiLayoutSolver.SolveCompositeHud(minHudDir, 16.0 / 9.0, minmode: false);
+            var unified = HudUnifiedBlocksService.FilterUnifiedBasicBlocks(rawComposite, 16.0 / 9.0);
+            Assert(unified.Count < rawComposite.Count, $"Unified basic blocks reduced clutter ({unified.Count} < {rawComposite.Count})");
+            Assert(!unified.Any(b => b.SectionKey.Equals("RecIndicator", StringComparison.OrdinalIgnoreCase)), "RecIndicator excluded from unified basic blocks");
+            Assert(!unified.Any(b => b.SectionKey.Equals("PlayerStatusHealthImageBG", StringComparison.OrdinalIgnoreCase)), "HealthImageBG hidden when HealthImage exists");
+
+            // 3. 4 Master Colors cascade across G_* tokens
+            var nextPalette = new HudMasterPalette("255 120 0 255", "240 245 255 255", "255 40 40 255", "0 230 130 255");
+            HudUnifiedBlocksService.ApplyMasterColors(minHudDir, nextPalette);
+            var scheme = SchemeIndexer.Build(minHudDir);
+            Assert(scheme.Colors.TryGetValue("G_Uber", out var uberC) && uberC.R == 255 && uberC.G == 120, "Master Accent cascaded to G_Uber");
+            Assert(scheme.Colors.TryGetValue("G_Overheal", out var healC) && healC.G == 230, "Master Heal cascaded to G_Overheal");
+
+            // 4. Visual Studio 2026 Property Intersection using real solved VGUI controls
+            var layoutPath = Path.Combine(minHudDir, "scripts", "hudlayout.res");
+            var (okBox, boxKey, _) = HudCustomElementsService.AddCustomBox(layoutPath, 100, 100, 100, 40);
+            var (okL1, l1Key, _) = HudCustomElementsService.AddCustomLabel(layoutPath, "Hola", 200, 120, 120, 30);
+            var (okL2, l2Key, _) = HudCustomElementsService.AddCustomLabel(layoutPath, "Adiós", 250, 160, 180, 30);
+            Assert(okBox && okL1 && okL2, "Added custom box and labels into hudlayout.res");
+
+            var solvedLayout = VguiLayoutSolver.SolveDocument(minHudDir, VdfParser.ParseFile(layoutPath), 16.0 / 9.0, false);
+            var imgBox = solvedLayout.First(b => b.SectionKey.Equals(boxKey, StringComparison.OrdinalIgnoreCase));
+            var lblA = solvedLayout.First(b => b.SectionKey.Equals(l1Key, StringComparison.OrdinalIgnoreCase));
+            var lblB = solvedLayout.First(b => b.SectionKey.Equals(l2Key, StringComparison.OrdinalIgnoreCase));
+
+            var mixedInter = PropertyIntersectionService.Compute([imgBox, lblA], scheme);
+            Assert(!mixedInter.CanEditText && !mixedInter.CanEditFont, "Mixed ImagePanel + Label hides Text and Font");
+            Assert(!mixedInter.CanEditFgColor && mixedInter.CanEditBgColor, "Mixed ImagePanel + Label hides fgcolor and keeps bgcolor");
+            Assert(mixedInter.WidthDisplay == "(Varios valores)", "Different widths produce '(Varios valores)'");
+
+            var labelPairInter = PropertyIntersectionService.Compute([lblA, lblB], scheme);
+            Assert(labelPairInter.CanEditText && labelPairInter.CanEditFont && labelPairInter.CanEditFgColor, "Two CExLabels keep Text, Font, and FgColor");
+            Assert(labelPairInter.FontDisplay == "G_FontMedium" && labelPairInter.HeightDisplay == "30", "Shared font & matching tall are preserved");
+
+            // 5. Custom Image section insertion
+            var (okImg, imgKey, _) = HudCustomElementsService.AddCustomImage(layoutPath, "../vgui/replay/thumbnails/test_emblem", 426, 240, 72, 72);
+            Assert(okImg && imgKey.StartsWith("CustomImage_", StringComparison.OrdinalIgnoreCase), $"AddCustomImage created {imgKey}");
+
+            // 6. 3D Character Mod project + binary .mdl/.vvd/.dx90.vtx reader + .obj reader + 9-class .VPK export
+            var modDir = Path.Combine(tempRoot, "CustomPyroMod");
+            var (okMod, _, _) = pm.CreateNewModelModProject(modDir, "CustomPyroMod", Tf2ClassTarget.Pyro);
+            Assert(okMod && Tf2ClassModelPackager.IsModelModProject(modDir), "CreateNewModelModProject writes valid tf2ide-mod.json");
+
+            // Write synthetic source binary .mdl + .vvd + .dx90.vtx triangle + .obj mesh
+            var stageSrc = Path.Combine(tempRoot, "workshop_src");
+            var matsSrc = Path.Combine(stageSrc, "materials", "models", "custom");
+            Directory.CreateDirectory(Path.Combine(stageSrc, "models"));
+            Directory.CreateDirectory(matsSrc);
+            File.WriteAllBytes(Path.Combine(matsSrc, "hero.vtf"), BuildMinimalValidVtf());
+            var mdlBase = Path.Combine(stageSrc, "models", "workshop_hero");
+            WriteSyntheticBinaryModel(mdlBase + ".mdl", mdlBase + ".vvd", mdlBase + ".dx90.vtx");
+
+            var objPath = Path.Combine(tempRoot, "cube.obj");
+            File.WriteAllText(objPath, "v 0 0 0\nv 10 0 0\nv 0 20 0\nf 1 2 3\n");
+            var loadedObj = SourceModelReader.LoadModel(objPath);
+            Assert(loadedObj != null && loadedObj.Vertices.Count == 3 && loadedObj.TriangleIndices.Count == 3, "Wavefront OBJ loaded 3 vertices & 1 triangle");
+
+            var (impOk, _, importedMdl) = Tf2ClassModelPackager.ImportCompiledModelPackage(modDir, mdlBase + ".mdl");
+            Assert(impOk && importedMdl != null && File.Exists(importedMdl), "ImportCompiledModelPackage copied .mdl/.vvd/.dx90.vtx and materials/");
+
+            var loadedMdl = SourceModelReader.LoadModel(importedMdl!, modDir);
+            Assert(loadedMdl != null && loadedMdl.Vertices.Count == 3 && loadedMdl.TriangleIndices.Count == 3, "Binary Source .mdl+.vvd+.dx90.vtx decoded 3 vertices & 3 indices");
+            Assert(loadedMdl!.ResolvedMaterialFiles.Count == 1 && loadedMdl.MissingMaterialWarnings.Count == 0, "Resolved imported hero.vtf without missing-texture warnings");
+
+            var outVpk = Path.Combine(tempRoot, "pyro_mod.vpk");
+            var (vpkOk, _, writtenVpk) = Tf2ClassModelPackager.BuildAndDeployClassReplacementVpk(modDir, Tf2ClassTarget.Pyro, outVpk, includeHwm: true);
+            Assert(vpkOk && writtenVpk != null && File.Exists(writtenVpk), "BuildAndDeployClassReplacementVpk generated VPK");
+
+            var mdlEntry = VpkArchiveReader.ExtractEntryBytes(writtenVpk!, "models/player/pyro.mdl");
+            var hwmEntry = VpkArchiveReader.ExtractEntryBytes(writtenVpk!, "models/player/hwm/pyro.mdl");
+            var matEntry = VpkArchiveReader.ExtractEntryBytes(writtenVpk!, "materials/models/custom/hero.vtf");
+            Assert(mdlEntry != null && mdlEntry.Length > 100 &&
+                   hwmEntry != null && hwmEntry.Length > 100 &&
+                   matEntry != null && matEntry.Length > 80,
+                "Exported VPK contains remapped models/player/pyro.mdl, hwm/pyro.mdl, and materials/");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, true);
+        }
+    }
+
+    private static byte[] BuildMinimalValidVtf()
+    {
+        var rgba = new byte[4 * 4 * 4];
+        for (int i = 0; i < rgba.Length; i += 4) { rgba[i] = 200; rgba[i + 1] = 80; rgba[i + 2] = 60; rgba[i + 3] = 255; }
+        return VtfEncoder.EncodeBgra8888(4, 4, rgba);
+    }
+
+    private static void WriteSyntheticBinaryModel(string mdlPath, string vvdPath, string vtxPath)
+    {
+        // Minimal IDST MDL header with 1 texture ("hero") and 1 cdmaterial ("models/custom/")
+        var mdl = new byte[512];
+        System.Text.Encoding.ASCII.GetBytes("IDST").CopyTo(mdl, 0);
+        BitConverter.TryWriteBytes(mdl.AsSpan(4, 4), 48);
+        System.Text.Encoding.ASCII.GetBytes("workshop_hero").CopyTo(mdl, 12);
+        BitConverter.TryWriteBytes(mdl.AsSpan(204, 4), 1);   // numtextures
+        BitConverter.TryWriteBytes(mdl.AsSpan(208, 4), 256); // textureoffset
+        BitConverter.TryWriteBytes(mdl.AsSpan(212, 4), 1);   // numcdtextures
+        BitConverter.TryWriteBytes(mdl.AsSpan(216, 4), 320); // cdtextureoffset
+        BitConverter.TryWriteBytes(mdl.AsSpan(256, 4), 96);  // rel offset from 256 -> 352
+        BitConverter.TryWriteBytes(mdl.AsSpan(320, 4), 380); // abs string pos
+        System.Text.Encoding.ASCII.GetBytes("hero\0").CopyTo(mdl, 352);
+        System.Text.Encoding.ASCII.GetBytes("models/custom/\0").CopyTo(mdl, 380);
+        File.WriteAllBytes(mdlPath, mdl);
+
+        // Minimal IDSV v4 VVD (64 byte header + 3 x 48 byte vertices)
+        var vvd = new byte[64 + 3 * 48];
+        System.Text.Encoding.ASCII.GetBytes("IDSV").CopyTo(vvd, 0);
+        BitConverter.TryWriteBytes(vvd.AsSpan(4, 4), 4);
+        BitConverter.TryWriteBytes(vvd.AsSpan(12, 4), 1);   // numLODs
+        BitConverter.TryWriteBytes(vvd.AsSpan(16, 4), 3);   // numLODVertexes[0]
+        BitConverter.TryWriteBytes(vvd.AsSpan(48, 4), 0);   // numFixups
+        BitConverter.TryWriteBytes(vvd.AsSpan(56, 4), 64);  // vertexDataStart
+        static void PutVert(byte[] buf, int idx, float x, float y, float z)
+        {
+            int p = 64 + idx * 48;
+            BitConverter.TryWriteBytes(buf.AsSpan(p + 16, 4), x);
+            BitConverter.TryWriteBytes(buf.AsSpan(p + 20, 4), y);
+            BitConverter.TryWriteBytes(buf.AsSpan(p + 24, 4), z);
+            BitConverter.TryWriteBytes(buf.AsSpan(p + 36, 4), 1.0f);
+        }
+        PutVert(vvd, 0, 0, 0, 0);
+        PutVert(vvd, 1, 10, 0, 0);
+        PutVert(vvd, 2, 0, 0, 20);
+        File.WriteAllBytes(vvdPath, vvd);
+
+        // Minimal v7 dx90.vtx: FileHeader(36) + BodyPart(8) + Model(8) + LOD(12) + Mesh(9) + StripGroup(25) + 3 verts(27) + 3 idx(6) + Strip(27)
+        var vtx = new byte[200];
+        BitConverter.TryWriteBytes(vtx.AsSpan(0, 4), 7);
+        BitConverter.TryWriteBytes(vtx.AsSpan(28, 4), 1);   // numBodyParts
+        BitConverter.TryWriteBytes(vtx.AsSpan(32, 4), 36);  // bodyPartOffset
+        // BodyPart @ 36
+        BitConverter.TryWriteBytes(vtx.AsSpan(36, 4), 1);
+        BitConverter.TryWriteBytes(vtx.AsSpan(40, 4), 8);   // modelOffset rel -> 44
+        // Model @ 44
+        BitConverter.TryWriteBytes(vtx.AsSpan(44, 4), 1);
+        BitConverter.TryWriteBytes(vtx.AsSpan(48, 4), 8);   // lodOffset rel -> 52
+        // LOD @ 52
+        BitConverter.TryWriteBytes(vtx.AsSpan(52, 4), 1);
+        BitConverter.TryWriteBytes(vtx.AsSpan(56, 4), 12);  // meshOffset rel -> 64
+        // Mesh @ 64 (9 bytes)
+        BitConverter.TryWriteBytes(vtx.AsSpan(64, 4), 1);
+        BitConverter.TryWriteBytes(vtx.AsSpan(68, 4), 9);   // stripGroup rel -> 73
+        // StripGroup @ 73 (25 bytes -> ends at 98)
+        BitConverter.TryWriteBytes(vtx.AsSpan(73, 4), 3);   // numVerts
+        BitConverter.TryWriteBytes(vtx.AsSpan(77, 4), 25);  // vertOff rel -> 98
+        BitConverter.TryWriteBytes(vtx.AsSpan(81, 4), 3);   // numIndices
+        BitConverter.TryWriteBytes(vtx.AsSpan(85, 4), 52);  // idxOff rel -> 125
+        BitConverter.TryWriteBytes(vtx.AsSpan(89, 4), 1);   // numStrips
+        BitConverter.TryWriteBytes(vtx.AsSpan(93, 4), 58);  // stripOff rel -> 131
+        // Verts @ 98 (3 * 9 = 27 -> 125)
+        for (ushort i = 0; i < 3; i++)
+        {
+            BitConverter.TryWriteBytes(vtx.AsSpan(98 + i * 9 + 4, 2), i);
+            BitConverter.TryWriteBytes(vtx.AsSpan(125 + i * 2, 2), i);
+        }
+        // Strip @ 131 (27 bytes): numIdx=3, idxOff=0, flags=0x01 (trilist)
+        BitConverter.TryWriteBytes(vtx.AsSpan(131, 4), 3);
+        BitConverter.TryWriteBytes(vtx.AsSpan(135, 4), 0);
+        vtx[131 + 18] = 0x01;
+        File.WriteAllBytes(vtxPath, vtx);
     }
 
     private sealed class FakeGeminiFallbackHandler : HttpMessageHandler

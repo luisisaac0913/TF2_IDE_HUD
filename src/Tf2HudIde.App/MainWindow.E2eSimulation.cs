@@ -674,6 +674,57 @@ public partial class MainWindow
             Log("Marquesina Azul", "Selección múltiple por recuadro azul + movimiento conjunto",
                 marqueeCount >= 2 && multiTitleShown && movedTogether,
                 $"SelectedCount={marqueeCount}, MultiInspector={multiTitleShown}, MovedTogether={movedTogether}");
+
+            // =========================================================================
+            // FASE 12: CREADOR V5 (ZERO-CODE DRAG-DROP, INTERSECCIÓN VS 2026, MASTER COLORS Y MOD 3D)
+            // =========================================================================
+            ApplyEditorMode(HudEditorMode.BasicVisual, persist: false);
+            AllHudZone_Click(ZoneAllBtn, new RoutedEventArgs());
+            await WaitForUiRenderAsync();
+
+            Wireframe_ComponentDropped(this, ("box", 180, 180));
+            var createdBoxKey = _selectedBox?.SectionKey ?? string.Empty;
+            Wireframe_ComponentDropped(this, ("label", 260, 220));
+            var createdLblKey = _selectedBox?.SectionKey ?? string.Empty;
+            await WaitForUiRenderAsync();
+
+            var boxCtrl = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey.Equals(createdBoxKey, StringComparison.OrdinalIgnoreCase));
+            var lblCtrl = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey.Equals(createdLblKey, StringComparison.OrdinalIgnoreCase));
+            bool droppedCreated = boxCtrl != null && lblCtrl != null;
+
+            // Seleccionar ambos (Box + Label) -> Inspector VS 2026 debe ocultar texto/fuente/fgcolor y mostrar CanvasFloatingBar
+            if (boxCtrl != null && lblCtrl != null)
+            {
+                Wireframe_MultiSelectionChanged(this, new[] { boxCtrl, lblCtrl });
+                await WaitForUiRenderAsync();
+            }
+            bool intersectionOk = InspMultiNote.Visibility == Visibility.Visible &&
+                                  InspLabelTextRow.Visibility == Visibility.Collapsed &&
+                                  InspFgRow.Visibility == Visibility.Collapsed &&
+                                  BasicCustomTextRow.Visibility == Visibility.Collapsed &&
+                                  CanvasFloatingBar.Visibility == Visibility.Visible;
+            var interDetail = $"Note={InspMultiNote.Visibility},Lbl={InspLabelTextRow.Visibility},Fg={InspFgRow.Visibility},BasicTxt={BasicCustomTextRow.Visibility},Float={CanvasFloatingBar.Visibility}";
+
+            // Aplicar 4 Colores Maestros en cascada
+            var masterBefore = HudUnifiedBlocksService.ReadMasterColors(hudPath);
+            HudUnifiedBlocksService.ApplyMasterColors(hudPath, masterBefore with { AccentRgba = "0 210 255 255", HealRgba = "60 255 120 255" });
+            var masterAfter = HudUnifiedBlocksService.ReadMasterColors(hudPath);
+            bool masterOk = masterAfter.AccentRgba == "0 210 255 255" && masterAfter.HealRgba == "60 255 120 255";
+
+            // Abrir proyecto Mod de Personaje 3D con OBJ sintético y validar Viewport3D
+            var modDir = Path.Combine(simRoot, "Sim3DPyroMod");
+            var (modOk, _, _) = _projectManager!.CreateNewModelModProject(modDir, "Sim3DPyroMod", Core.Models3D.Tf2ClassTarget.Pyro);
+            var objSample = Path.Combine(modDir, "models", "sim_pyro.obj");
+            Directory.CreateDirectory(Path.GetDirectoryName(objSample)!);
+            File.WriteAllText(objSample, "v 0 0 0\nv 12 0 0\nv 0 24 0\nf 1 2 3\n");
+            Core.Models3D.Tf2ClassModelPackager.SaveManifest(modDir, new Core.Models3D.Tf2ModManifest("Sim3DPyroMod", Core.Models3D.Tf2ClassTarget.Pyro, "models/sim_pyro.obj", true, DateTime.UtcNow));
+            LoadProject(modDir);
+            await WaitForUiRenderAsync();
+            bool model3DOk = modOk && ModelStudio3DView.Visibility == Visibility.Visible && EditorModeLabel.Text == "Mod 3D";
+
+            Log("Creator Studio V5", "Drag&Drop + Intersección VS 2026 + FloatingBar + 4 Master Colors + Mod 3D",
+                droppedCreated && intersectionOk && masterOk && model3DOk,
+                $"Drop={droppedCreated}, Intersection={intersectionOk} ({interDetail}), Master={masterOk}, Mod3D={model3DOk}");
         }
         catch (Exception ex)
         {
@@ -682,6 +733,7 @@ public partial class MainWindow
         finally
         {
             _projectManager?.RemoveFromRecent(hudPath);
+            _projectManager?.RemoveFromRecent(Path.Combine(simRoot, "Sim3DPyroMod"));
             var snapsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tf2HudIde", "snapshots");
             if (Directory.Exists(snapsRoot))
             {

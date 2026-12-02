@@ -100,13 +100,19 @@ public partial class LauncherWindow
                 CheckUpdatesBtn.IsEnabled && !string.IsNullOrWhiteSpace(UpdateSummaryText.Text),
                 UpdateSummaryText.Text);
 
-            // 6. Verify OpenEmptyEditor / OpenGuides editor target resolution without killing test process
+            // 6. Verify CreateNewModelModProject + OpenEmptyEditor / OpenGuides editor target resolution
+            var modPath = Path.Combine(tempDir, "SimMod3D");
+            var (okMod, modMsg, modProj) = _projectManager.CreateNewModelModProject(modPath, "SimMod3D", Tf2HudIde.Core.Models3D.Tf2ClassTarget.Pyro);
+            bool modCreated = okMod && modProj?.Kind == Tf2ProjectKind.ModelMod3D &&
+                              File.Exists(Path.Combine(modPath, "tf2ide-mod.json"));
+            _projectManager.RemoveFromRecent(modPath);
+
             string? resolvedEditor = ResolveEditorExePath();
             var emptyArgs = new EditorLaunchOptions(null, null, true, false, null, null).BuildCliArguments();
             var guideArgs = new EditorLaunchOptions(null, null, false, true, null, null).BuildCliArguments();
-            Record("Launcher: CLI Handoff Args & EditorExe Resolution",
-                !string.IsNullOrEmpty(resolvedEditor) && emptyArgs == "--empty" && guideArgs == "--guides",
-                $"Editor={Path.GetFileName(resolvedEditor ?? "")}; args=({emptyArgs}, {guideArgs})");
+            Record("Launcher: 3D Mod Project + CLI Handoff Args & EditorExe Resolution",
+                modCreated && !string.IsNullOrEmpty(resolvedEditor) && emptyArgs == "--empty" && guideArgs == "--guides",
+                $"Mod3D={modCreated}; Editor={Path.GetFileName(resolvedEditor ?? "")}");
         }
         catch (Exception ex)
         {

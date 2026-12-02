@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Tf2HudIde.Core.Bridge;
+using Tf2HudIde.Core.Models3D;
 using Tf2HudIde.Core.Vdf;
 
 namespace Tf2HudIde.Core.Projects;
@@ -11,11 +12,24 @@ public enum HudEditorMode
     AdvancedCode
 }
 
+public enum Tf2ProjectKind
+{
+    Hud,
+    ModelMod3D
+}
+
+public enum HudStarterTemplate
+{
+    StandardVisual,
+    MinimalClean
+}
+
 public sealed record HudProjectRecord(
     string Name,
     string Path,
     HudEditorMode Mode,
-    DateTime LastOpenedUtc
+    DateTime LastOpenedUtc,
+    Tf2ProjectKind Kind = Tf2ProjectKind.Hud
 );
 
 public sealed class HudProjectManager
@@ -61,7 +75,11 @@ public sealed class HudProjectManager
         File.WriteAllText(_registryPath, json);
     }
 
-    public HudProjectRecord RegisterOrUpdate(string name, string path, HudEditorMode? modeOverride = null)
+    public HudProjectRecord RegisterOrUpdate(
+        string name,
+        string path,
+        HudEditorMode? modeOverride = null,
+        Tf2ProjectKind? kindOverride = null)
     {
         var fullPath = System.IO.Path.GetFullPath(path).TrimEnd('\\', '/');
         var list = LoadRecentProjects();
@@ -69,7 +87,9 @@ public sealed class HudProjectManager
             string.Equals(System.IO.Path.GetFullPath(p.Path).TrimEnd('\\', '/'), fullPath, StringComparison.OrdinalIgnoreCase));
 
         var resolvedMode = modeOverride ?? existing?.Mode ?? HudEditorMode.AdvancedCode;
-        var updated = new HudProjectRecord(name, fullPath, resolvedMode, DateTime.UtcNow);
+        var resolvedKind = kindOverride ?? existing?.Kind ??
+                           (Tf2ClassModelPackager.IsModelModProject(fullPath) ? Tf2ProjectKind.ModelMod3D : Tf2ProjectKind.Hud);
+        var updated = new HudProjectRecord(name, fullPath, resolvedMode, DateTime.UtcNow, resolvedKind);
 
         list.RemoveAll(p =>
             string.Equals(System.IO.Path.GetFullPath(p.Path).TrimEnd('\\', '/'), fullPath, StringComparison.OrdinalIgnoreCase));
@@ -109,7 +129,8 @@ public sealed class HudProjectManager
         string templateRoot,
         string destinationRoot,
         string hudName,
-        HudEditorMode mode)
+        HudEditorMode mode,
+        HudStarterTemplate starter = HudStarterTemplate.StandardVisual)
     {
         var sanitizedName = SanitizeHudName(hudName);
         if (string.IsNullOrWhiteSpace(sanitizedName))
@@ -150,8 +171,62 @@ public sealed class HudProjectManager
             File.WriteAllText(infoPath, $"\"{sanitizedName}\"\r\n{{\r\n\t\"ui_version\"\t\"3\"\r\n}}\r\n");
         }
 
-        var record = RegisterOrUpdate(sanitizedName, destinationRoot, mode);
+        if (starter == HudStarterTemplate.MinimalClean)
+            ApplyMinimalCleanStarter(destinationRoot);
+
+        var record = RegisterOrUpdate(sanitizedName, destinationRoot, mode, Tf2ProjectKind.Hud);
         return (true, $"HUD '{sanitizedName}' creado en '{destinationRoot}'.", record);
+    }
+
+    public (bool Success, string Message, HudProjectRecord? Project) CreateNewModelModProject(
+        string destinationRoot,
+        string modName,
+        Tf2ClassTarget targetClass = Tf2ClassTarget.Scout)
+    {
+        var sanitized = SanitizeHudName(modName);
+        if (string.IsNullOrWhiteSpace(sanitized))
+            return (false, "El nombre del Mod 3D no es válido.", null);
+
+        if (string.IsNullOrWhiteSpace(destinationRoot))
+            return (false, "La carpeta destino no es válida.", null);
+
+        Directory.CreateDirectory(System.IO.Path.Combine(destinationRoot, "source"));
+        Directory.CreateDirectory(System.IO.Path.Combine(destinationRoot, "models", "imported"));
+        Directory.CreateDirectory(System.IO.Path.Combine(destinationRoot, "materials", "models", "player"));
+
+        Tf2ClassModelPackager.SaveManifest(destinationRoot, new Tf2ModManifest(
+            sanitized,
+            targetClass,
+            null,
+            true,
+            DateTime.UtcNow));
+
+        var record = RegisterOrUpdate(sanitized, destinationRoot, HudEditorMode.BasicVisual, Tf2ProjectKind.ModelMod3D);
+        return (true, $"Proyecto Mod 3D '{sanitized}' creado para {targetClass}.", record);
+    }
+
+    private static void ApplyMinimalCleanStarter(string hudRoot)
+    {
+        // Keep mandatory TF2 scaffolding valid, while simplifying non-essential extra overlays for clean canvas creation
+        var healthPath = System.IO.Path.Combine(hudRoot, "resource", "ui", "hudplayerhealth.res");
+        if (File.Exists(healthPath))
+        {
+            var doc = VdfParser.ParseFile(healthPath);
+            var root = doc.PrimarySection;
+            if (root != null)
+            {
+                foreach (var k in new[] { "Crosshair1", "Crosshair2", "Crosshair3", "Hitmarker", "teamindicator" })
+                {
+                    var s = root.FindSection(k);
+                    if (s != null)
+                    {
+                        s.SetOrAddProperty("visible", "0");
+                        s.SetOrAddProperty("enabled", "0");
+                    }
+                }
+                File.WriteAllText(healthPath, doc.ToText());
+            }
+        }
     }
 
     public static string LocateIdeRoot(string? startDirectory = null)

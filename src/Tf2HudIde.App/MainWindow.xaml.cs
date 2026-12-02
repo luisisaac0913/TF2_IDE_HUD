@@ -17,6 +17,7 @@ using Tf2HudIde.Core.Assets;
 using Tf2HudIde.Core.Bridge;
 using Tf2HudIde.Core.Editing;
 using Tf2HudIde.Core.Layout;
+using Tf2HudIde.Core.Models3D;
 using Tf2HudIde.Core.Packaging;
 using Tf2HudIde.Core.Presets;
 using Tf2HudIde.Core.Projects;
@@ -86,6 +87,7 @@ public partial class MainWindow : Window
     private readonly MediaPlayer _wavPlayer = new();
     private AnimSimulatorWindow? _animWindow;
     private List<SolvedControlBox> _multiSelectedBoxes = [];
+    private Point? _toolboxDragStart;
     private string _ideRoot = string.Empty;
     private string _baseTemplateRoot = string.Empty;
     private string _activeProjectRoot = string.Empty;
@@ -129,22 +131,26 @@ public partial class MainWindow : Window
         Wireframe.MultiSelectionChanged += Wireframe_MultiSelectionChanged;
         Wireframe.BoxGeometryCommitted += Wireframe_BoxGeometryCommitted;
         Wireframe.MultiBoxesMoved += Wireframe_MultiBoxesMoved;
-        Wireframe.ZoomChanged += (_, z) => ZoomResetBtn.Content = $"Zoom: {(int)Math.Round(z * 100)}%";
+        Wireframe.ComponentDropped += Wireframe_ComponentDropped;
+        Wireframe.ZoomChanged += (_, z) =>
+        {
+            ZoomResetBtn.Content = $"Zoom: {(int)Math.Round(z * 100)}%";
+            UpdateCanvasFloatingBar();
+        };
         AnimTimeline.LineClicked += (_, line) => CodeEditor.GoToLine(line);
         InspBasicLabelFontCombo.ItemsSource = new[] { "G_FontSmall", "G_FontMedium", "G_FontBig" };
 
-        InspFgPicker.ColorPicked += (_, val) =>
+        InspFgPicker.ColorPicked += (_, val) => ApplyColorPickerSelection(isFg: true, val);
+        InspBgPicker.ColorPicked += (_, val) => ApplyColorPickerSelection(isFg: false, val);
+        FloatingColorPicker.ColorPicked += (_, val) =>
         {
-            InspFgColor.Text = val;
-            if (_selectedBox?.SourceFilePath != null && _isCompositeHudView) EnsureActiveDocForBox(_selectedBox);
-            ApplyInspector_Click(this, new RoutedEventArgs());
+            bool preferFg = _selectedBox == null ||
+                _selectedBox.ControlName.Contains("Label", StringComparison.OrdinalIgnoreCase) ||
+                _selectedBox.ControlName.Contains("Button", StringComparison.OrdinalIgnoreCase) ||
+                !string.IsNullOrWhiteSpace(_selectedBox.LabelText);
+            ApplyColorPickerSelection(preferFg, val);
         };
-        InspBgPicker.ColorPicked += (_, val) =>
-        {
-            InspBgColor.Text = val;
-            if (_selectedBox?.SourceFilePath != null && _isCompositeHudView) EnsureActiveDocForBox(_selectedBox);
-            ApplyInspector_Click(this, new RoutedEventArgs());
-        };
+        AttachToolboxDragSources();
         InspPinCorner.ItemsSource = new[]
         {
             "0 (Top-Left)", "1 (Top-Right)", "2 (Bottom-Left)", "3 (Bottom-Right)",
@@ -168,6 +174,7 @@ public partial class MainWindow : Window
         AiChatPanel.CloseRequested += (_, _) => SetAiChatVisible(false);
         AiChatPanel.StatusToastRequested += (_, msg) => ShowToast(msg, ToastKind.Info);
         AiChatPanel.ApplyActionsRequested += (_, actions) => ApplyAiHudActions(actions);
+        ModelStudio3DView.StatusToastRequested += (_, msg) => ShowToast(msg, ToastKind.Success);
 
         PreviewMouseDown += MainWindow_PreviewMouseDown;
         Deactivated += (_, _) => CloseCanvasPopups();
@@ -281,6 +288,8 @@ public partial class MainWindow : Window
         Wireframe.SelectedKey = null;
         _animWindow?.StopSimulation();
         Wireframe.SetScene([], null, _aspectRatio);
+        ModelStudio3DView.Visibility = Visibility.Collapsed;
+        CanvasFloatingBar.Visibility = Visibility.Collapsed;
         SetDirty(false);
         ModifiedVsBasePill.Visibility = Visibility.Collapsed;
         ShowInspectorEmpty();
@@ -316,6 +325,16 @@ public partial class MainWindow : Window
         var mode = explicitMode ?? _projectManager?.GetProjectMode(rootPath) ?? HudEditorMode.AdvancedCode;
         _projectManager?.RegisterOrUpdate(hudName, rootPath, mode);
         StartHub.RefreshRecentList();
+
+        if (Tf2ClassModelPackager.IsModelModProject(rootPath))
+        {
+            ModelStudio3DView.Visibility = Visibility.Visible;
+            ModelStudio3DView.LoadModProject(rootPath, Tf2DirBox.Text.Trim());
+            EditorModeLabel.Text = "Mod 3D";
+            RefreshSnapshotsList();
+            return;
+        }
+        ModelStudio3DView.Visibility = Visibility.Collapsed;
 
         RefreshSchemeAndFiles();
         Wireframe.LoadProjectAssets(_activeProjectRoot);
@@ -777,19 +796,26 @@ public partial class MainWindow : Window
 
         if (_isCompositeHudView && !string.IsNullOrEmpty(_activeProjectRoot))
         {
-            var compositeBoxes = VguiLayoutSolver.SolveCompositeHud(_activeProjectRoot, _aspectRatio, _minmode);
+            var rawComposite = VguiLayoutSolver.SolveCompositeHud(_activeProjectRoot, _aspectRatio, _minmode);
+            var compositeBoxes = _editorMode == HudEditorMode.BasicVisual
+                ? HudUnifiedBlocksService.FilterUnifiedBasicBlocks(rawComposite, _aspectRatio)
+                : rawComposite;
             Wireframe.SetScene(compositeBoxes, _schemeIndex, _aspectRatio);
             DiagnosticsList.ItemsSource = null;
             AiChatPanel.RefreshContextBadge();
+            UpdateCanvasFloatingBar();
             return;
         }
 
         if (_activeVdfDoc == null) return;
         var rawBoxes = VguiLayoutSolver.SolveDocument(_activeProjectRoot, _activeVdfDoc, _aspectRatio, _minmode);
         var boxes = _editorMode == HudEditorMode.BasicVisual
-            ? VguiLayoutSolver.FilterForBasicZone(rawBoxes, _activeRelativePath, _aspectRatio)
+            ? HudUnifiedBlocksService.FilterUnifiedBasicBlocks(
+                VguiLayoutSolver.FilterForBasicZone(rawBoxes, _activeRelativePath, _aspectRatio),
+                _aspectRatio)
             : rawBoxes;
         Wireframe.SetScene(boxes, _schemeIndex, _aspectRatio);
+        UpdateCanvasFloatingBar();
         AiChatPanel.RefreshContextBadge();
 
         var diags = SchemeIndexer.LintUiDocument(_activeProjectRoot, _activeVdfDoc, _schemeIndex);
@@ -838,10 +864,19 @@ public partial class MainWindow : Window
     private void Wireframe_MultiSelectionChanged(object? sender, IReadOnlyList<SolvedControlBox> boxes)
     {
         _multiSelectedBoxes = [.. boxes];
-        if (_multiSelectedBoxes.Count > 1 && InspectorForm.Visibility == Visibility.Visible)
+        if (_multiSelectedBoxes.Count > 1)
         {
-            InspControlTitle.Text = $"{_multiSelectedBoxes.Count} elementos seleccionados";
-            InspControlClass.Text = "Arrastra cualquiera, usa flechas o alínea en grupo";
+            _selectedBox = _multiSelectedBoxes[0];
+            ApplyPropertyIntersectionToInspector(_multiSelectedBoxes);
+        }
+        else if (_multiSelectedBoxes.Count == 1)
+        {
+            Wireframe_BoxSelected(this, _multiSelectedBoxes[0]);
+        }
+        else
+        {
+            _selectedBox = null;
+            ShowInspectorEmpty();
         }
     }
 
@@ -859,76 +894,168 @@ public partial class MainWindow : Window
             _multiSelectedBoxes = [box];
 
         EnsureActiveDocForBox(box);
+        ApplyPropertyIntersectionToInspector(_multiSelectedBoxes);
+    }
+
+    private void ApplyPropertyIntersectionToInspector(IReadOnlyList<SolvedControlBox> selection)
+    {
+        if (selection.Count == 0)
+        {
+            ShowInspectorEmpty();
+            return;
+        }
 
         InspectorEmptyCard.Visibility = Visibility.Collapsed;
         InspectorForm.Visibility = Visibility.Visible;
-        if (_multiSelectedBoxes.Count > 1)
+
+        var primary = selection[0];
+        bool multi = selection.Count > 1;
+        var inter = PropertyIntersectionService.Compute(selection, _schemeIndex);
+
+        if (multi)
         {
-            InspControlTitle.Text = $"{_multiSelectedBoxes.Count} elementos seleccionados";
-            InspControlClass.Text = "Arrastra cualquiera, usa flechas o alínea en grupo";
+            InspControlTitle.Text = $"{inter.SelectionCount} elementos seleccionados";
+            InspControlClass.Text = "Arrastra en grupo, alínea o edita propiedades comunes";
         }
         else
         {
             InspControlTitle.Text = _editorMode == HudEditorMode.BasicVisual
-                ? HudControlGrouping.GetFriendlyName(box.SectionKey, box.FieldName)
-                : box.FieldName;
+                ? HudControlGrouping.GetFriendlyName(primary.SectionKey, primary.FieldName)
+                : primary.FieldName;
             InspControlClass.Text = _editorMode == HudEditorMode.BasicVisual
-                ? (Path.GetFileName(box.SourceFilePath ?? _activeRelativePath ?? string.Empty))
-                : (string.IsNullOrEmpty(box.ControlName) ? "VGUI Section" : box.ControlName);
+                ? (Path.GetFileName(primary.SourceFilePath ?? _activeRelativePath ?? string.Empty))
+                : (string.IsNullOrEmpty(primary.ControlName) ? "VGUI Section" : primary.ControlName);
         }
-        InspInheritedBadge.Visibility = _editorMode == HudEditorMode.AdvancedCode && box.IsInheritedFromBase
+
+        InspMultiNote.Visibility = multi ? Visibility.Visible : Visibility.Collapsed;
+        JumpLineBtn.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
+        InspInheritedBadge.Visibility = !multi && _editorMode == HudEditorMode.AdvancedCode && primary.IsInheritedFromBase
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-        // Read raw values directly from CST if present so we preserve expressions like "cs-0.5" or "G_HealthValue"
-        var sec = _activeVdfDoc?.PrimarySection?.FindSectionRecursive(box.SectionKey);
-        InspXpos.Text = sec?.GetValue("xpos", _minmode) ?? ((int)Math.Round(box.X)).ToString(CultureInfo.InvariantCulture);
-        InspYpos.Text = sec?.GetValue("ypos", _minmode) ?? ((int)Math.Round(box.Y)).ToString(CultureInfo.InvariantCulture);
-        InspWide.Text = sec?.GetValue("wide", _minmode) ?? ((int)Math.Round(box.Width)).ToString(CultureInfo.InvariantCulture);
-        InspTall.Text = sec?.GetValue("tall", _minmode) ?? ((int)Math.Round(box.Height)).ToString(CultureInfo.InvariantCulture);
-        InspZpos.Text = sec?.GetValue("zpos", _minmode) ?? box.ZPos.ToString(CultureInfo.InvariantCulture);
-        InspAlpha.Text = sec?.GetValue("Alpha", _minmode) ?? box.Alpha.ToString(CultureInfo.InvariantCulture);
-        InspVisible.IsChecked = box.Visible;
-        InspBasicVisible.IsChecked = box.Visible;
-        InspEnabled.IsChecked = box.Enabled;
-
-        bool isCustom = HudCustomElementsService.IsCustomElementKey(box.SectionKey);
-        bool isCustomLabel = isCustom && box.SectionKey.StartsWith("CustomLabel_", StringComparison.OrdinalIgnoreCase);
-        BasicCustomTextRow.Visibility = isCustomLabel ? Visibility.Visible : Visibility.Collapsed;
-        if (isCustomLabel)
+        if (!multi)
         {
-            InspBasicLabelBox.Text = box.LabelText ?? string.Empty;
+            var sec = _activeVdfDoc?.PrimarySection?.FindSectionRecursive(primary.SectionKey);
+            InspXpos.Text = sec?.GetValue("xpos", _minmode) ?? ((int)Math.Round(primary.X)).ToString(CultureInfo.InvariantCulture);
+            InspYpos.Text = sec?.GetValue("ypos", _minmode) ?? ((int)Math.Round(primary.Y)).ToString(CultureInfo.InvariantCulture);
+            InspWide.Text = sec?.GetValue("wide", _minmode) ?? ((int)Math.Round(primary.Width)).ToString(CultureInfo.InvariantCulture);
+            InspTall.Text = sec?.GetValue("tall", _minmode) ?? ((int)Math.Round(primary.Height)).ToString(CultureInfo.InvariantCulture);
+            InspZpos.Text = sec?.GetValue("zpos", _minmode) ?? primary.ZPos.ToString(CultureInfo.InvariantCulture);
+            InspAlpha.Text = sec?.GetValue("Alpha", _minmode) ?? primary.Alpha.ToString(CultureInfo.InvariantCulture);
+            InspVisible.IsChecked = primary.Visible;
+            InspBasicVisible.IsChecked = primary.Visible;
+            InspEnabled.IsChecked = primary.Enabled;
+
+            InspFgColor.Text = primary.FgColorRaw ?? string.Empty;
+            InspBgColor.Text = primary.FillColorRaw ?? primary.BgColorRaw ?? string.Empty;
+            InspFont.Text = primary.FontName ?? string.Empty;
+            InspLabelText.Text = primary.LabelText ?? string.Empty;
+
+            var siblingNames = _activeVdfDoc?.PrimarySection?.Sections
+                .Select(s => s.GetValue("fieldName") ?? s.Key)
+                .Where(n => !string.Equals(n, primary.FieldName, StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n => n)
+                .ToList() ?? [];
+            siblingNames.Insert(0, string.Empty);
+            InspPinSibling.ItemsSource = siblingNames;
+            InspPinSibling.Text = primary.PinToSibling ?? string.Empty;
+
+            var cornerRaw = sec?.GetValue("pin_to_sibling_corner", _minmode) ?? "0";
+            InspPinCorner.SelectedIndex = int.TryParse(cornerRaw, out int cIdx) && cIdx >= 0 && cIdx < 8 ? cIdx : 0;
+        }
+        else
+        {
+            InspXpos.Text = "(Varios valores)";
+            InspYpos.Text = "(Varios valores)";
+            InspWide.Text = inter.WidthDisplay;
+            InspTall.Text = inter.HeightDisplay;
+            InspZpos.Text = "(Varios)";
+            InspAlpha.Text = "(Varios)";
+            InspVisible.IsChecked = inter.SharedVisible;
+            InspBasicVisible.IsChecked = inter.SharedVisible;
+            InspFgColor.Text = inter.FgColorDisplay;
+            InspBgColor.Text = inter.BgColorDisplay;
+            InspFont.Text = inter.FontDisplay;
+            InspLabelText.Text = inter.LabelTextDisplay;
+        }
+
+        // VS 2026 Property Intersection: hide fields not shared by all selected controls
+        BasicSizeRow.Visibility = inter.CanEditSize ? Visibility.Visible : Visibility.Collapsed;
+        InspFgRow.Visibility = inter.CanEditFgColor ? Visibility.Visible : Visibility.Collapsed;
+        InspBgRow.Visibility = inter.CanEditBgColor ? Visibility.Visible : Visibility.Collapsed;
+        InspColorsCard.Visibility = inter.CanEditFgColor || inter.CanEditBgColor || (!multi && _editorMode == HudEditorMode.AdvancedCode)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        InspFontRow.Visibility = inter.CanEditFont ? Visibility.Visible : Visibility.Collapsed;
+        InspLabelTextRow.Visibility = inter.CanEditText ? Visibility.Visible : Visibility.Collapsed;
+        InspPinRow.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
+
+        bool isSingleCustom = !multi && HudCustomElementsService.IsCustomElementKey(primary.SectionKey);
+        bool isSingleCustomLabel = isSingleCustom && primary.SectionKey.StartsWith("CustomLabel_", StringComparison.OrdinalIgnoreCase);
+        BasicCustomTextRow.Visibility = isSingleCustomLabel ? Visibility.Visible : Visibility.Collapsed;
+        if (isSingleCustomLabel)
+        {
+            InspBasicLabelBox.Text = primary.LabelText ?? string.Empty;
             _suppressLabelFontSync = true;
-            InspBasicLabelFontCombo.SelectedItem = box.FontName ?? "G_FontMedium";
+            InspBasicLabelFontCombo.SelectedItem = primary.FontName ?? "G_FontMedium";
             _suppressLabelFontSync = false;
         }
-        RestoreSingleElementBtn.Visibility = isCustom ? Visibility.Collapsed : Visibility.Visible;
-        DuplicateCustomElementBtn.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
-        DeleteCustomElementBtn.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+
+        RestoreSingleElementBtn.Visibility = (!multi && !isSingleCustom) ? Visibility.Visible : Visibility.Collapsed;
+        DuplicateCustomElementBtn.Visibility = inter.CanDuplicate ? Visibility.Visible : Visibility.Collapsed;
+        DeleteCustomElementBtn.Visibility = inter.CanDeleteCustom ? Visibility.Visible : Visibility.Collapsed;
+
+        InspFgPicker.SetValueFromVdf(InspFgColor.Text == "(Varios valores)" ? string.Empty : InspFgColor.Text, _schemeIndex);
+        InspBgPicker.SetValueFromVdf(InspBgColor.Text == "(Varios valores)" ? string.Empty : InspBgColor.Text, _schemeIndex);
 
         AiChatPanel.RefreshContextBadge();
-        InspFgColor.Text = box.FgColorRaw ?? string.Empty;
-        InspBgColor.Text = box.FillColorRaw ?? box.BgColorRaw ?? string.Empty;
-        InspFgPicker.SetValueFromVdf(InspFgColor.Text, _schemeIndex);
-        InspBgPicker.SetValueFromVdf(InspBgColor.Text, _schemeIndex);
-        InspFont.Text = box.FontName ?? string.Empty;
-        InspLabelText.Text = box.LabelText ?? string.Empty;
+        UpdateCanvasFloatingBar(inter);
+    }
 
-        var siblingNames = _activeVdfDoc?.PrimarySection?.Sections
-            .Select(s => s.GetValue("fieldName") ?? s.Key)
-            .Where(n => !string.Equals(n, box.FieldName, StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(n => n)
-            .ToList() ?? [];
-        siblingNames.Insert(0, string.Empty);
-        InspPinSibling.ItemsSource = siblingNames;
-        InspPinSibling.Text = box.PinToSibling ?? string.Empty;
+    private void UpdateCanvasFloatingBar(PropertyIntersectionResult? precomputed = null)
+    {
+        if (Wireframe.PureInGamePreview ||
+            Wireframe.Visibility != Visibility.Visible ||
+            ModelStudio3DView.Visibility == Visibility.Visible ||
+            _multiSelectedBoxes.Count == 0)
+        {
+            CanvasFloatingBar.Visibility = Visibility.Collapsed;
+            return;
+        }
 
-        var cornerRaw = sec?.GetValue("pin_to_sibling_corner", _minmode) ?? "0";
-        if (int.TryParse(cornerRaw, out int cIdx) && cIdx >= 0 && cIdx < 8)
-            InspPinCorner.SelectedIndex = cIdx;
-        else
-            InspPinCorner.SelectedIndex = 0;
+        var bounds = Wireframe.GetScreenBoundsForBoxes(_multiSelectedBoxes);
+        if (bounds.IsEmpty || Wireframe.ActualWidth < 80 || Wireframe.ActualHeight < 80)
+        {
+            CanvasFloatingBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var inter = precomputed ?? PropertyIntersectionService.Compute(_multiSelectedBoxes, _schemeIndex);
+        FloatingBarTitle.Text = _multiSelectedBoxes.Count > 1
+            ? $"{_multiSelectedBoxes.Count} elem."
+            : HudControlGrouping.GetFriendlyName(_multiSelectedBoxes[0].SectionKey, _multiSelectedBoxes[0].FieldName);
+
+        if (FloatingBarTitle.Text.Length > 20)
+            FloatingBarTitle.Text = FloatingBarTitle.Text[..19] + "…";
+
+        var colorSample = !string.IsNullOrWhiteSpace(_multiSelectedBoxes[0].FgColorRaw)
+            ? _multiSelectedBoxes[0].FgColorRaw
+            : (_multiSelectedBoxes[0].FillColorRaw ?? _multiSelectedBoxes[0].BgColorRaw ?? "255 255 255 255");
+        FloatingColorPicker.SetValueFromVdf(colorSample, _schemeIndex);
+        FloatingVisibleBtn.Content = inter.SharedVisible == false ? "Mostrar" : "Ocultar";
+        FloatingDupBtn.Visibility = inter.CanDuplicate ? Visibility.Visible : Visibility.Collapsed;
+        FloatingDelBtn.Visibility = inter.CanDeleteCustom ? Visibility.Visible : Visibility.Collapsed;
+
+        double barWidth = Math.Max(230, CanvasFloatingBar.ActualWidth > 0 ? CanvasFloatingBar.ActualWidth : 280);
+        double barHeight = Math.Max(34, CanvasFloatingBar.ActualHeight > 0 ? CanvasFloatingBar.ActualHeight : 36);
+        double left = Math.Clamp(bounds.X + (bounds.Width - barWidth) / 2.0, 8, Math.Max(8, Wireframe.ActualWidth - barWidth - 8));
+        double top = bounds.Y - barHeight - 8;
+        if (top < 6)
+            top = Math.Min(Math.Max(6, Wireframe.ActualHeight - barHeight - 8), bounds.Bottom + 8);
+
+        CanvasFloatingBar.Margin = new Thickness(left, top, 0, 0);
+        CanvasFloatingBar.Visibility = Visibility.Visible;
     }
 
     private void Wireframe_BoxGeometryCommitted(object? sender, (SolvedControlBox Box, double NewX, double NewY, double NewW, double NewH) e)
@@ -982,8 +1109,42 @@ public partial class MainWindow : Window
         Wireframe_BoxSelected(this, updatedBox);
     }
 
+    private static bool IsConcreteInspectorValue(string? val) =>
+        !string.IsNullOrWhiteSpace(val) && !val.TrimStart().StartsWith("(Varios", StringComparison.OrdinalIgnoreCase);
+
     private void ApplyInspector_Click(object sender, RoutedEventArgs e)
     {
+        if (_multiSelectedBoxes.Count > 1)
+        {
+            ApplyBatchMutation(_multiSelectedBoxes, (_, sec) =>
+            {
+                if (IsConcreteInspectorValue(InspWide.Text))
+                    sec.SetOrAddProperty(_minmode && sec.FindProperties("wide_minmode").Any() ? "wide_minmode" : "wide", InspWide.Text.Trim());
+                if (IsConcreteInspectorValue(InspTall.Text))
+                    sec.SetOrAddProperty(_minmode && sec.FindProperties("tall_minmode").Any() ? "tall_minmode" : "tall", InspTall.Text.Trim());
+                if (InspVisible.IsChecked.HasValue)
+                    sec.SetOrAddProperty("visible", InspVisible.IsChecked == true ? "1" : "0");
+                if (IsConcreteInspectorValue(InspFgColor.Text))
+                {
+                    var fgKey = sec.FindProperties("fgcolor_override").Any() ? "fgcolor_override"
+                        : sec.FindProperties("defaultFgColor_override").Any() ? "defaultFgColor_override"
+                        : "fgcolor";
+                    sec.SetOrAddProperty(fgKey, InspFgColor.Text.Trim());
+                }
+                if (IsConcreteInspectorValue(InspBgColor.Text))
+                {
+                    var bgKey = sec.FindProperties("fillcolor").Any() ? "fillcolor"
+                        : sec.FindProperties("bgcolor_override").Any() ? "bgcolor_override"
+                        : sec.FindProperties("defaultBgColor_override").Any() ? "defaultBgColor_override"
+                        : "bgcolor";
+                    sec.SetOrAddProperty(bgKey, InspBgColor.Text.Trim());
+                }
+                if (IsConcreteInspectorValue(InspFont.Text)) sec.SetOrAddProperty("font", InspFont.Text.Trim());
+                if (IsConcreteInspectorValue(InspLabelText.Text)) sec.SetOrAddProperty("labelText", InspLabelText.Text);
+            }, $"Propiedades comunes guardadas en {_multiSelectedBoxes.Count} elementos");
+            return;
+        }
+
         if (_selectedBox == null || _activeVdfDoc?.PrimarySection == null) return;
         var sec = _activeVdfDoc.PrimarySection.FindSectionRecursive(_selectedBox.SectionKey);
         if (sec == null)
@@ -993,23 +1154,31 @@ public partial class MainWindow : Window
             return;
         }
 
-        sec.SetOrAddProperty(_minmode && sec.FindProperties("xpos_minmode").Any() ? "xpos_minmode" : "xpos", InspXpos.Text.Trim());
-        sec.SetOrAddProperty(_minmode && sec.FindProperties("ypos_minmode").Any() ? "ypos_minmode" : "ypos", InspYpos.Text.Trim());
-        sec.SetOrAddProperty(_minmode && sec.FindProperties("wide_minmode").Any() ? "wide_minmode" : "wide", InspWide.Text.Trim());
-        sec.SetOrAddProperty(_minmode && sec.FindProperties("tall_minmode").Any() ? "tall_minmode" : "tall", InspTall.Text.Trim());
-        sec.SetOrAddProperty("zpos", InspZpos.Text.Trim());
-        sec.SetOrAddProperty("Alpha", InspAlpha.Text.Trim());
-        sec.SetOrAddProperty("visible", InspVisible.IsChecked == true ? "1" : "0");
-        sec.SetOrAddProperty("enabled", InspEnabled.IsChecked == true ? "1" : "0");
+        if (IsConcreteInspectorValue(InspXpos.Text))
+            sec.SetOrAddProperty(_minmode && sec.FindProperties("xpos_minmode").Any() ? "xpos_minmode" : "xpos", InspXpos.Text.Trim());
+        if (IsConcreteInspectorValue(InspYpos.Text))
+            sec.SetOrAddProperty(_minmode && sec.FindProperties("ypos_minmode").Any() ? "ypos_minmode" : "ypos", InspYpos.Text.Trim());
+        if (IsConcreteInspectorValue(InspWide.Text))
+            sec.SetOrAddProperty(_minmode && sec.FindProperties("wide_minmode").Any() ? "wide_minmode" : "wide", InspWide.Text.Trim());
+        if (IsConcreteInspectorValue(InspTall.Text))
+            sec.SetOrAddProperty(_minmode && sec.FindProperties("tall_minmode").Any() ? "tall_minmode" : "tall", InspTall.Text.Trim());
+        if (IsConcreteInspectorValue(InspZpos.Text))
+            sec.SetOrAddProperty("zpos", InspZpos.Text.Trim());
+        if (IsConcreteInspectorValue(InspAlpha.Text))
+            sec.SetOrAddProperty("Alpha", InspAlpha.Text.Trim());
+        if (InspVisible.IsChecked.HasValue)
+            sec.SetOrAddProperty("visible", InspVisible.IsChecked == true ? "1" : "0");
+        if (InspEnabled.IsChecked.HasValue)
+            sec.SetOrAddProperty("enabled", InspEnabled.IsChecked == true ? "1" : "0");
 
-        if (!string.IsNullOrWhiteSpace(InspFgColor.Text))
+        if (IsConcreteInspectorValue(InspFgColor.Text))
         {
             var fgKey = sec.FindProperties("fgcolor_override").Any() ? "fgcolor_override"
                 : sec.FindProperties("defaultFgColor_override").Any() ? "defaultFgColor_override"
                 : "fgcolor";
             sec.SetOrAddProperty(fgKey, InspFgColor.Text.Trim());
         }
-        if (!string.IsNullOrWhiteSpace(InspBgColor.Text))
+        if (IsConcreteInspectorValue(InspBgColor.Text))
         {
             var bgKey = sec.FindProperties("fillcolor").Any() ? "fillcolor"
                 : sec.FindProperties("bgcolor_override").Any() ? "bgcolor_override"
@@ -1017,8 +1186,8 @@ public partial class MainWindow : Window
                 : "bgcolor";
             sec.SetOrAddProperty(bgKey, InspBgColor.Text.Trim());
         }
-        if (!string.IsNullOrWhiteSpace(InspFont.Text)) sec.SetOrAddProperty("font", InspFont.Text.Trim());
-        if (!string.IsNullOrWhiteSpace(InspLabelText.Text)) sec.SetOrAddProperty("labelText", InspLabelText.Text);
+        if (IsConcreteInspectorValue(InspFont.Text)) sec.SetOrAddProperty("font", InspFont.Text.Trim());
+        if (IsConcreteInspectorValue(InspLabelText.Text)) sec.SetOrAddProperty("labelText", InspLabelText.Text);
         if (!string.IsNullOrWhiteSpace(InspPinSibling.Text))
         {
             sec.SetOrAddProperty("pin_to_sibling", InspPinSibling.Text.Trim());
@@ -1111,6 +1280,56 @@ public partial class MainWindow : Window
         var allColors = _guideService.ExtractToonColorTokens(_activeProjectRoot);
         if (isBasic)
         {
+            var master = HudUnifiedBlocksService.ReadMasterColors(_activeProjectRoot);
+            var masterCard = new Border { Style = cardStyle, Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(10) };
+            var masterStack = new StackPanel();
+            masterStack.Children.Add(new TextBlock
+            {
+                Text = "4 Colores Maestros (Todo el HUD)",
+                FontWeight = FontWeights.ExtraBold,
+                FontSize = 12,
+                Foreground = TryFindResource("DuoBlueBrush") as Brush ?? Brushes.DeepSkyBlue
+            });
+            masterStack.Children.Add(new TextBlock
+            {
+                Text = "Un toque cambia múltiples controles a la vez.",
+                FontSize = 10.5,
+                Foreground = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray,
+                Margin = new Thickness(0, 2, 0, 8)
+            });
+
+            void AddMasterRow(string label, string initialRgba, Func<HudMasterPalette, string, HudMasterPalette> mutate)
+            {
+                var dock = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
+                var picker = new DuoColorPickerControl { VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(picker, Dock.Right);
+                picker.SetValueFromVdf(initialRgba, _schemeIndex, allowTokenSelection: false);
+                picker.ColorPicked += (_, rgba) =>
+                {
+                    var latest = HudUnifiedBlocksService.ReadMasterColors(_activeProjectRoot);
+                    var next = mutate(latest, rgba);
+                    HudUnifiedBlocksService.ApplyMasterColors(_activeProjectRoot, next);
+                    RefreshAfterTokenEdit("resource/clientscheme_colors.res");
+                    ShowToast($"{label} aplicado en cascada a todo el HUD", ToastKind.Success);
+                };
+                dock.Children.Add(picker);
+                dock.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontWeight = FontWeights.SemiBold,
+                    FontSize = 11.5,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                masterStack.Children.Add(dock);
+            }
+
+            AddMasterRow("Principal / Acento (Über, Hover)", master.AccentRgba, (p, v) => p with { AccentRgba = v });
+            AddMasterRow("Texto y Números Normales", master.NormalTextRgba, (p, v) => p with { NormalTextRgba = v });
+            AddMasterRow("Alerta / Vida y Munición Baja", master.AlertRgba, (p, v) => p with { AlertRgba = v });
+            AddMasterRow("Overheal / Curación", master.HealRgba, (p, v) => p with { HealRgba = v });
+            masterCard.Child = masterStack;
+            TokensHost.Children.Add(masterCard);
+
             var essentialNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["G_Highlight"] = "Color Principal",
@@ -1880,6 +2099,7 @@ public partial class MainWindow : Window
     {
         InspectorEmptyCard.Visibility = Visibility.Visible;
         InspectorForm.Visibility = Visibility.Collapsed;
+        CanvasFloatingBar.Visibility = Visibility.Collapsed;
     }
 
     private void SelectSidebar(string tag)
@@ -2377,16 +2597,101 @@ public partial class MainWindow : Window
         Wireframe_BoxSelected(this, _selectedBox with { X = targetX, Y = targetY });
     }
 
+    private void ApplyColorPickerSelection(bool isFg, string val)
+    {
+        if (_multiSelectedBoxes.Count > 1)
+        {
+            ApplyBatchMutation(_multiSelectedBoxes, (_, sec) =>
+            {
+                if (isFg)
+                {
+                    var fgKey = sec.FindProperties("fgcolor_override").Any() ? "fgcolor_override"
+                        : sec.FindProperties("defaultFgColor_override").Any() ? "defaultFgColor_override"
+                        : "fgcolor";
+                    sec.SetOrAddProperty(fgKey, val);
+                }
+                else
+                {
+                    var bgKey = sec.FindProperties("fillcolor").Any() ? "fillcolor"
+                        : sec.FindProperties("bgcolor_override").Any() ? "bgcolor_override"
+                        : sec.FindProperties("defaultBgColor_override").Any() ? "defaultBgColor_override"
+                        : "bgcolor";
+                    sec.SetOrAddProperty(bgKey, val);
+                }
+            }, $"Color aplicado a {_multiSelectedBoxes.Count} elementos");
+            return;
+        }
+
+        if (isFg) InspFgColor.Text = val;
+        else InspBgColor.Text = val;
+        if (_selectedBox?.SourceFilePath != null && _isCompositeHudView) EnsureActiveDocForBox(_selectedBox);
+        ApplyInspector_Click(this, new RoutedEventArgs());
+    }
+
+    private void ApplyBatchMutation(
+        IReadOnlyList<SolvedControlBox> boxes,
+        Action<VdfSectionNode, VdfSectionNode> mutator,
+        string toastMessage)
+    {
+        if (boxes.Count == 0) return;
+        foreach (var group in boxes.GroupBy(b => b.SourceFilePath ?? _activeFilePath ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrEmpty(group.Key) || !File.Exists(group.Key)) continue;
+            var doc = VdfParser.ParseFile(group.Key);
+            if (doc.PrimarySection == null) continue;
+            bool dirty = false;
+            foreach (var b in group)
+            {
+                var sec = doc.PrimarySection.FindSectionRecursive(b.SectionKey);
+                if (sec == null) continue;
+                mutator(doc.PrimarySection, sec);
+                dirty = true;
+            }
+            if (!dirty) continue;
+            var updated = doc.ToText();
+            File.WriteAllText(group.Key, updated);
+            _undoStack.PushSnapshot(group.Key, updated);
+            if (_activeFilePath != null && string.Equals(Path.GetFullPath(_activeFilePath), Path.GetFullPath(group.Key), StringComparison.OrdinalIgnoreCase))
+            {
+                CodeEditor.Text = updated;
+                _activeVdfDoc = doc;
+            }
+        }
+
+        UpdateUndoRedoButtons();
+        RefreshSchemeAndFiles();
+        RefreshWireframeAndDiagnostics();
+        if (_netCon.IsConnected) _netCon.RequestReloadSchemeDebounced(60);
+        ShowToast(toastMessage, ToastKind.Success);
+    }
+
     private void ScaleElement_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedBox == null || sender is not Button btn || btn.Tag is not string raw) return;
+        if (sender is not Button btn || btn.Tag is not string raw) return;
         if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double ratio)) return;
+        ApplyScaleToSelection(ratio);
+    }
 
+    private void FloatingScaleMinus_Click(object sender, RoutedEventArgs e) => ApplyScaleToSelection(0.85);
+    private void FloatingScalePlus_Click(object sender, RoutedEventArgs e) => ApplyScaleToSelection(1.15);
+
+    private void ApplyScaleToSelection(double ratio)
+    {
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        double vh = VguiLayoutSolver.VirtualHeight;
+
+        if (_multiSelectedBoxes.Count > 1)
+        {
+            ApplyBatchMutation(_multiSelectedBoxes, (root, sec) =>
+                HudControlGrouping.ScaleControlGroupAndFont(_activeProjectRoot, root, sec.Key, ratio, vw, vh, _minmode),
+                $"Tamaño ajustado en {_multiSelectedBoxes.Count} elementos");
+            return;
+        }
+
+        if (_selectedBox == null) return;
         EnsureActiveDocForBox(_selectedBox);
         if (_activeVdfDoc?.PrimarySection == null) return;
 
-        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
-        double vh = VguiLayoutSolver.VirtualHeight;
         HudControlGrouping.ScaleControlGroupAndFont(_activeProjectRoot, _activeVdfDoc.PrimarySection, _selectedBox.SectionKey, ratio, vw, vh, _minmode);
 
         var updated = _activeVdfDoc.ToText();
@@ -2399,12 +2704,52 @@ public partial class MainWindow : Window
         Wireframe_BoxSelected(this, _selectedBox with { Width = _selectedBox.Width * ratio, Height = _selectedBox.Height * ratio });
     }
 
+    private void FloatingToggleVisible_Click(object sender, RoutedEventArgs e)
+    {
+        bool nextVisible = !(InspBasicVisible.IsChecked == true);
+        InspBasicVisible.IsChecked = nextVisible;
+        InspVisible.IsChecked = nextVisible;
+        ApplyVisibilityToSelection(nextVisible);
+    }
+
     private void BasicVisible_Click(object sender, RoutedEventArgs e)
     {
+        ApplyVisibilityToSelection(InspBasicVisible.IsChecked == true);
+    }
+
+    private void ApplyVisibilityToSelection(bool visible)
+    {
+        if (_multiSelectedBoxes.Count > 1)
+        {
+            foreach (var b in _multiSelectedBoxes)
+            {
+                var path = b.SourceFilePath ?? _activeFilePath;
+                if (!string.IsNullOrEmpty(path))
+                    HudUnifiedBlocksService.ApplyUnifiedVisibility(path, b.SectionKey, visible, _minmode);
+            }
+            if (_activeFilePath != null && File.Exists(_activeFilePath))
+            {
+                var fresh = File.ReadAllText(_activeFilePath);
+                CodeEditor.Text = fresh;
+                _activeVdfDoc = VdfParser.Parse(fresh, _activeFilePath);
+                _undoStack.PushSnapshot(_activeFilePath, fresh);
+            }
+            UpdateUndoRedoButtons();
+            RefreshSchemeAndFiles();
+            RefreshWireframeAndDiagnostics();
+            if (_netCon.IsConnected) _netCon.RequestReloadSchemeDebounced(60);
+            ShowToast(visible ? $"{_multiSelectedBoxes.Count} elementos mostrados" : $"{_multiSelectedBoxes.Count} elementos ocultados", ToastKind.Success);
+            return;
+        }
+
         if (_selectedBox == null) return;
         EnsureActiveDocForBox(_selectedBox);
-        InspVisible.IsChecked = InspBasicVisible.IsChecked;
-        ApplyInspector_Click(this, new RoutedEventArgs());
+        if (!string.IsNullOrEmpty(_activeFilePath))
+        {
+            HudUnifiedBlocksService.ApplyUnifiedVisibility(_activeFilePath, _selectedBox.SectionKey, visible, _minmode);
+            FinishCustomElementMutation(_activeFilePath, _selectedBox.SectionKey,
+                visible ? "Elemento mostrado en pantalla" : "Elemento ocultado en pantalla", selectCreated: true);
+        }
     }
 
     private void ResetZoom_Click(object sender, RoutedEventArgs e)
@@ -2428,6 +2773,7 @@ public partial class MainWindow : Window
             MenuMockInGame.IsChecked = true;
         }
         Wireframe.PureInGamePreview = pure;
+        UpdateCanvasFloatingBar();
         ShowToast(pure ? "Vista Pura 1:1 activada (sin cuadrícula ni marcos)." : "Vista de edición restaurada.", ToastKind.Info);
     }
 
@@ -2562,11 +2908,48 @@ public partial class MainWindow : Window
         return Path.Combine(_activeProjectRoot, "scripts", "hudlayout.res");
     }
 
+    private void AttachToolboxDragSources()
+    {
+        void BindDrag(Button btn, string kind)
+        {
+            btn.PreviewMouseLeftButtonDown += (_, e) => _toolboxDragStart = e.GetPosition(btn);
+            btn.PreviewMouseLeftButtonUp += (_, _) => _toolboxDragStart = null;
+            btn.PreviewMouseMove += (_, e) =>
+            {
+                if (e.LeftButton != MouseButtonState.Pressed || _toolboxDragStart == null) return;
+                var delta = e.GetPosition(btn) - _toolboxDragStart.Value;
+                if (Math.Abs(delta.X) > 6 || Math.Abs(delta.Y) > 6)
+                {
+                    _toolboxDragStart = null;
+                    DragDrop.DoDragDrop(btn, new DataObject("Tf2ToolboxKind", kind), DragDropEffects.Copy);
+                }
+            };
+        }
+
+        BindDrag(ToolAddBoxBtn, "box");
+        BindDrag(ToolAddLabelBtn, "label");
+        BindDrag(ToolAddBarBtn, "bar");
+        BindDrag(ToolAddImageBtn, "image");
+    }
+
+    private void Wireframe_ComponentDropped(object? sender, (string Kind, double VirtualX, double VirtualY) e)
+    {
+        CreateCustomElementAt(e.Kind, e.VirtualX, e.VirtualY);
+    }
+
     private void AddCustomBox_Click(object sender, RoutedEventArgs e) => CreateCustomElement("box");
     private void AddCustomLabel_Click(object sender, RoutedEventArgs e) => CreateCustomElement("label");
     private void AddCustomBar_Click(object sender, RoutedEventArgs e) => CreateCustomElement("bar");
+    private void AddCustomImage_Click(object sender, RoutedEventArgs e) => CreateCustomElement("image");
 
     private void CreateCustomElement(string kind)
+    {
+        double cx = VguiLayoutSolver.GetVirtualWidth(_aspectRatio) / 2.0;
+        double cy = VguiLayoutSolver.VirtualHeight / 2.0;
+        CreateCustomElementAt(kind, cx, cy);
+    }
+
+    private void CreateCustomElementAt(string kind, double cx, double cy)
     {
         if (string.IsNullOrEmpty(_activeProjectRoot)) return;
         string targetPath = ResolveCustomElementTargetPath();
@@ -2576,23 +2959,54 @@ public partial class MainWindow : Window
             return;
         }
 
-        double cx = VguiLayoutSolver.GetVirtualWidth(_aspectRatio) / 2.0;
-        double cy = VguiLayoutSolver.VirtualHeight / 2.0;
-
-        (bool ok, string createdKey, string msg) = kind switch
+        (bool ok, string createdKey, string msg) result;
+        if (kind == "image")
         {
-            "label" => HudCustomElementsService.AddCustomLabel(targetPath, "Mi Texto", cx, cy - 50),
-            "bar" => HudCustomElementsService.AddCustomAccentBar(targetPath, cx, cy + 40),
-            _ => HudCustomElementsService.AddCustomBox(targetPath, cx, cy)
-        };
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Elegir imagen PNG/JPG/TGA para convertir a VTF",
+                Filter = "Imágenes (*.png;*.jpg;*.jpeg;*.tga;*.bmp)|*.png;*.jpg;*.jpeg;*.tga;*.bmp"
+            };
+            if (dlg.ShowDialog() != true) return;
 
-        if (!ok)
+            var decoder = BitmapDecoder.Create(new Uri(dlg.FileName), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var frame = decoder.Frames.FirstOrDefault();
+            if (frame == null)
+            {
+                ShowToast("No se pudo leer la imagen seleccionada", ToastKind.Warning);
+                return;
+            }
+            int w = VtfEncoder.NearestPowerOfTwoClamped(frame.PixelWidth, 1024);
+            int h = VtfEncoder.NearestPowerOfTwoClamped(frame.PixelHeight, 1024);
+            BitmapSource scaled = (w != frame.PixelWidth || h != frame.PixelHeight)
+                ? new TransformedBitmap(frame, new ScaleTransform((double)w / frame.PixelWidth, (double)h / frame.PixelHeight))
+                : frame;
+            var bgra = new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0);
+            var pixels = new byte[w * h * 4];
+            bgra.CopyPixels(pixels, w * 4, 0);
+
+            var stem = "custom_" + HudProjectManager.SanitizeHudName(Path.GetFileNameWithoutExtension(dlg.FileName));
+            var (_, _, hudRef) = VtfEncoder.WriteTextureAndMaterial(_activeProjectRoot, "vgui/replay/thumbnails", stem, w, h, pixels, translucent: true);
+            Wireframe.LoadProjectAssets(_activeProjectRoot);
+            result = HudCustomElementsService.AddCustomImage(targetPath, hudRef, cx, cy, 72, 72);
+        }
+        else
         {
-            ShowToast(msg, ToastKind.Warning);
+            result = kind switch
+            {
+                "label" => HudCustomElementsService.AddCustomLabel(targetPath, "Mi Texto", cx, cy),
+                "bar" => HudCustomElementsService.AddCustomAccentBar(targetPath, cx, cy),
+                _ => HudCustomElementsService.AddCustomBox(targetPath, cx, cy)
+            };
+        }
+
+        if (!result.ok)
+        {
+            ShowToast(result.msg, ToastKind.Warning);
             return;
         }
 
-        FinishCustomElementMutation(targetPath, createdKey, msg, selectCreated: true);
+        FinishCustomElementMutation(targetPath, result.createdKey, result.msg, selectCreated: true);
     }
 
     private void ApplyBasicText_Click(object sender, RoutedEventArgs e)
@@ -2614,7 +3028,35 @@ public partial class MainWindow : Window
 
     private void DeleteCustomElement_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedBox == null || string.IsNullOrEmpty(_activeProjectRoot)) return;
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        if (_multiSelectedBoxes.Count > 1)
+        {
+            int removed = 0;
+            string? lastPath = null;
+            foreach (var b in _multiSelectedBoxes.ToList())
+            {
+                var p = b.SourceFilePath ?? _activeFilePath;
+                if (!string.IsNullOrEmpty(p) && HudCustomElementsService.RemoveElement(p, b.SectionKey))
+                {
+                    removed++;
+                    lastPath = p;
+                }
+            }
+            if (removed == 0)
+            {
+                ShowToast("Solo se pueden eliminar elementos personalizados agregados", ToastKind.Warning);
+                return;
+            }
+            _selectedBox = null;
+            _multiSelectedBoxes.Clear();
+            Wireframe.SelectedKey = null;
+            ShowInspectorEmpty();
+            if (lastPath != null)
+                FinishCustomElementMutation(lastPath, string.Empty, $"{removed} elementos eliminados", selectCreated: false);
+            return;
+        }
+
+        if (_selectedBox == null) return;
         EnsureActiveDocForBox(_selectedBox);
         if (string.IsNullOrEmpty(_activeFilePath) || !File.Exists(_activeFilePath)) return;
 
@@ -2626,6 +3068,7 @@ public partial class MainWindow : Window
         }
 
         _selectedBox = null;
+        _multiSelectedBoxes.Clear();
         Wireframe.SelectedKey = null;
         ShowInspectorEmpty();
         FinishCustomElementMutation(_activeFilePath, string.Empty, $"Elemento '{keyToDelete}' eliminado", selectCreated: false);
@@ -3232,6 +3675,8 @@ public partial class MainWindow : Window
         }
         ShowToast("Posición guardada en hudplayerhealth.res", ToastKind.Success);
         await WaitForUiRenderAsync();
+        UpdateCanvasFloatingBar();
+        await WaitForUiRenderAsync();
         SaveVisualPng(Path.Combine(outDir, "07-modo-basico-visual.png"));
         HideToast();
 
@@ -3309,6 +3754,23 @@ public partial class MainWindow : Window
         Wireframe.BackdropMode = Controls.CanvasBackdropMode.Grid;
         Wireframe.ShowCenterCrosshair = false;
         CenterCrosshairToggle.IsChecked = false;
+
+        // 11. Interactive 3D Character Mod Studio
+        var sampleModDir = Path.Combine(Path.GetTempPath(), "tf2ide_guide_3d_" + Guid.NewGuid().ToString("N")[..6]);
+        try
+        {
+            _projectManager?.CreateNewModelModProject(sampleModDir, "ScoutWorkshopMod", Tf2ClassTarget.Scout);
+            LoadProject(sampleModDir);
+            await WaitForUiRenderAsync();
+            SaveVisualPng(Path.Combine(outDir, "11-mod-studio-3d.png"));
+            ModelStudio3DView.Visibility = Visibility.Collapsed;
+        }
+        finally
+        {
+            _projectManager?.RemoveFromRecent(sampleModDir);
+            if (Directory.Exists(sampleModDir))
+                Directory.Delete(sampleModDir, true);
+        }
     }
 
     private void SelectSampleBox()

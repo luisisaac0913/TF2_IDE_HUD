@@ -78,12 +78,14 @@ public sealed class WireframeCanvas : FrameworkElement
     public event EventHandler<IReadOnlyList<SolvedControlBox>>? MultiSelectionChanged;
     public event EventHandler<(SolvedControlBox Box, double NewX, double NewY, double NewW, double NewH)>? BoxGeometryCommitted;
     public event EventHandler<(IReadOnlyList<SolvedControlBox> Boxes, double DeltaX, double DeltaY)>? MultiBoxesMoved;
+    public event EventHandler<(string Kind, double VirtualX, double VirtualY)>? ComponentDropped;
     public event EventHandler<double>? ZoomChanged;
 
     public WireframeCanvas()
     {
         ClipToBounds = true;
         Focusable = true;
+        AllowDrop = true;
     }
 
     public bool ShowHidden
@@ -1185,6 +1187,56 @@ public sealed class WireframeCanvas : FrameworkElement
             return Color.FromRgb(255, 150, 0);
 
         return fallbackBrush is SolidColorBrush sc ? sc.Color : Color.FromRgb(28, 176, 246);
+    }
+
+    public Rect GetScreenBoundsForBoxes(IEnumerable<SolvedControlBox> boxes)
+    {
+        var list = boxes.ToList();
+        if (list.Count == 0 || _scale <= 0) return Rect.Empty;
+        double minX = double.MaxValue, minY = double.MaxValue, maxR = double.MinValue, maxB = double.MinValue;
+        foreach (var b in list)
+        {
+            double sx = _viewportRect.X + b.X * _scale;
+            double sy = _viewportRect.Y + b.Y * _scale;
+            double sr = sx + Math.Max(8, b.Width * _scale);
+            double sb = sy + Math.Max(8, b.Height * _scale);
+            minX = Math.Min(minX, sx);
+            minY = Math.Min(minY, sy);
+            maxR = Math.Max(maxR, sr);
+            maxB = Math.Max(maxB, sb);
+        }
+        return minX < double.MaxValue ? new Rect(minX, minY, Math.Max(8, maxR - minX), Math.Max(8, maxB - minY)) : Rect.Empty;
+    }
+
+    protected override void OnDragOver(DragEventArgs e)
+    {
+        base.OnDragOver(e);
+        if (e.Data.GetDataPresent("Tf2ToolboxKind"))
+        {
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnDrop(DragEventArgs e)
+    {
+        base.OnDrop(e);
+        if (!e.Data.GetDataPresent("Tf2ToolboxKind")) return;
+        var kind = e.Data.GetData("Tf2ToolboxKind") as string;
+        if (string.IsNullOrWhiteSpace(kind)) return;
+
+        var pt = e.GetPosition(this);
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        double vh = VguiLayoutSolver.VirtualHeight;
+        double vx = (_scale > 0 && _viewportRect.Width > 0)
+            ? Math.Clamp((pt.X - _viewportRect.X) / _scale, 0, Math.Max(20, vw - 40))
+            : vw / 2.0 - 40;
+        double vy = (_scale > 0 && _viewportRect.Height > 0)
+            ? Math.Clamp((pt.Y - _viewportRect.Y) / _scale, 0, Math.Max(20, vh - 24))
+            : vh / 2.0 - 15;
+
+        ComponentDropped?.Invoke(this, (kind, Math.Round(vx), Math.Round(vy)));
+        e.Handled = true;
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)

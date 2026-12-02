@@ -13,7 +13,8 @@ public static class HudCustomElementsService
         !string.IsNullOrWhiteSpace(key) &&
         (key.StartsWith("CustomBox_", StringComparison.OrdinalIgnoreCase) ||
          key.StartsWith("CustomLabel_", StringComparison.OrdinalIgnoreCase) ||
-         key.StartsWith("CustomBar_", StringComparison.OrdinalIgnoreCase));
+         key.StartsWith("CustomBar_", StringComparison.OrdinalIgnoreCase) ||
+         key.StartsWith("CustomImage_", StringComparison.OrdinalIgnoreCase));
 
     public static (bool Success, string CreatedKey, string Message) AddCustomBox(
         string resFilePath,
@@ -68,6 +69,32 @@ public static class HudCustomElementsService
                 sec.SetOrAddProperty("paintbackground", "0", defaultIndent: "\t\t");
             },
             $"Texto \"{cleanText}\"");
+    }
+
+    public static (bool Success, string CreatedKey, string Message) AddCustomImage(
+        string resFilePath,
+        string hudRelativeImageRef = "../console/custom_icon",
+        double centerX = 426,
+        double centerY = 240,
+        int width = 72,
+        int height = 72)
+    {
+        var cleanImg = SanitizeVdfText(hudRelativeImageRef, "../console/custom_icon");
+        return InsertElementSection(
+            resFilePath,
+            "CustomImage",
+            "ImagePanel",
+            centerX,
+            centerY,
+            width,
+            height,
+            sec =>
+            {
+                sec.SetOrAddProperty("zpos", "12", defaultIndent: "\t\t");
+                sec.SetOrAddProperty("image", cleanImg, defaultIndent: "\t\t");
+                sec.SetOrAddProperty("scaleImage", "1", defaultIndent: "\t\t");
+            },
+            "Imagen Personalizada");
     }
 
     public static (bool Success, string CreatedKey, string Message) AddCustomAccentBar(

@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Tf2HudIde.Core.Bridge;
+using Tf2HudIde.Core.Models3D;
 using Tf2HudIde.Core.Projects;
 using Tf2HudIde.Core.Updates;
 
@@ -33,6 +34,8 @@ public partial class LauncherWindow : Window
         var shortSha = !string.IsNullOrWhiteSpace(localSha) && localSha.Length >= 7 ? localSha[..7] : (localSha ?? "local");
         var modeTag = GitHubUpdaterService.IsSourceWorkspace(_ideRoot) ? "Git" : "App";
         LocalVersionText.Text = $"{modeTag} · {shortSha}";
+        WizTargetClassCombo.ItemsSource = Enum.GetValues<Tf2ClassTarget>();
+        WizTargetClassCombo.SelectedItem = Tf2ClassTarget.Scout;
 
         RefreshRecentList();
         ResetWizardDefaults();
@@ -116,17 +119,18 @@ public partial class LauncherWindow : Window
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            bool isMod3D = item.Kind == Tf2ProjectKind.ModelMod3D;
             var iconBox = new Border
             {
                 Width = 34,
                 Height = 34,
                 CornerRadius = new CornerRadius(10),
-                Background = item.Mode == HudEditorMode.BasicVisual ? green : purple,
+                Background = isMod3D ? blue : item.Mode == HudEditorMode.BasicVisual ? green : purple,
                 VerticalAlignment = VerticalAlignment.Center
             };
             iconBox.Child = new System.Windows.Shapes.Path
             {
-                Data = TryFindResource(item.Mode == HudEditorMode.BasicVisual ? "IconSliders" : "IconCode") as Geometry,
+                Data = TryFindResource(isMod3D ? "IconScheme" : item.Mode == HudEditorMode.BasicVisual ? "IconSliders" : "IconCode") as Geometry,
                 Width = 16,
                 Height = 16,
                 Stretch = Stretch.Uniform,
@@ -143,12 +147,12 @@ public partial class LauncherWindow : Window
                 CornerRadius = new CornerRadius(7),
                 Padding = new Thickness(7, 2, 7, 2),
                 Margin = new Thickness(8, 0, 0, 0),
-                Background = item.Mode == HudEditorMode.BasicVisual ? green : purple,
+                Background = isMod3D ? blue : item.Mode == HudEditorMode.BasicVisual ? green : purple,
                 VerticalAlignment = VerticalAlignment.Center
             };
             badge.Child = new TextBlock
             {
-                Text = item.Mode == HudEditorMode.BasicVisual ? "BÁSICO" : "AVANZADO",
+                Text = isMod3D ? "MOD 3D" : item.Mode == HudEditorMode.BasicVisual ? "BÁSICO" : "AVANZADO",
                 FontSize = 10,
                 FontWeight = FontWeights.ExtraBold,
                 Foreground = Brushes.White
@@ -326,22 +330,46 @@ public partial class LauncherWindow : Window
         RefreshRecentList();
     }
 
-    private void ShowWizard()
+    private void ShowWizard(bool model3D = false)
     {
-        ResetWizardDefaults();
+        ResetWizardDefaults(model3D);
         HubPanel.Visibility = Visibility.Collapsed;
         WizardPanel.Visibility = Visibility.Visible;
         WizHudNameBox.Focus();
         WizHudNameBox.SelectAll();
     }
 
-    private void ResetWizardDefaults()
+    private void ResetWizardDefaults(bool model3D = false)
     {
         _destManuallyEdited = false;
-        WizHudNameBox.Text = "MiTF2HUD";
-        WizDestBox.Text = Path.Combine(_ideRoot, "projects", "MiTF2HUD");
+        WizKindModel3DRadio.IsChecked = model3D;
+        WizKindHudRadio.IsChecked = !model3D;
+        WizHudNameBox.Text = model3D ? "MiPersonaje3D" : "MiTF2HUD";
+        WizDestBox.Text = Path.Combine(_ideRoot, "projects", WizHudNameBox.Text);
+        WizStarterStandardRadio.IsChecked = true;
         WizBasicRadio.IsChecked = true;
         WizErrorText.Visibility = Visibility.Collapsed;
+        SyncWizardKindVisibility();
+    }
+
+    private void WizKind_Click(object sender, RoutedEventArgs e)
+    {
+        bool is3d = WizKindModel3DRadio.IsChecked == true;
+        if (!_destManuallyEdited)
+        {
+            if (is3d && WizHudNameBox.Text == "MiTF2HUD") WizHudNameBox.Text = "MiPersonaje3D";
+            else if (!is3d && WizHudNameBox.Text == "MiPersonaje3D") WizHudNameBox.Text = "MiTF2HUD";
+        }
+        SyncWizardKindVisibility();
+    }
+
+    private void SyncWizardKindVisibility()
+    {
+        bool is3d = WizKindModel3DRadio.IsChecked == true;
+        WizHeaderTitle.Text = is3d ? "Crear Mod de Personaje 3D (TF2 Workshop)" : "Crear un nuevo HUD Visual / VDF";
+        WizHudOptionsPanel.Visibility = is3d ? Visibility.Collapsed : Visibility.Visible;
+        WizModel3DOptionsPanel.Visibility = is3d ? Visibility.Visible : Visibility.Collapsed;
+        WizAutoLinkCheck.Visibility = is3d ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void WizHudNameBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -367,21 +395,36 @@ public partial class LauncherWindow : Window
     {
         var name = WizHudNameBox.Text.Trim();
         var dest = WizDestBox.Text.Trim();
-        var mode = WizBasicRadio.IsChecked == true ? HudEditorMode.BasicVisual : HudEditorMode.AdvancedCode;
+        bool is3d = WizKindModel3DRadio.IsChecked == true;
 
-        var (ok, msg, project) = _projectManager.CreateNewHudProject(_templateRoot, dest, name, mode);
-        if (!ok || project == null)
+        (bool ok, string msg, HudProjectRecord? project) res;
+        if (is3d)
         {
-            WizErrorText.Text = msg;
+            var targetCls = WizTargetClassCombo.SelectedItem is Tf2ClassTarget c ? c : Tf2ClassTarget.Scout;
+            res = _projectManager.CreateNewModelModProject(dest, name, targetCls);
+        }
+        else
+        {
+            var mode = WizBasicRadio.IsChecked == true ? HudEditorMode.BasicVisual : HudEditorMode.AdvancedCode;
+            var starter = WizStarterMinimalRadio.IsChecked == true
+                ? HudStarterTemplate.MinimalClean
+                : HudStarterTemplate.StandardVisual;
+            res = _projectManager.CreateNewHudProject(_templateRoot, dest, name, mode, starter);
+        }
+
+        if (!res.ok || res.project == null)
+        {
+            WizErrorText.Text = res.msg;
             WizErrorText.Visibility = Visibility.Visible;
             return;
         }
+        var project = res.project;
 
         if (WizInitGitCheck.IsChecked == true)
             HudProjectManager.InitializeLocalGitRepo(project.Path);
 
         string? autoLinkName = null;
-        if (WizAutoLinkCheck.IsChecked == true)
+        if (!is3d && WizAutoLinkCheck.IsChecked == true)
         {
             Tf2CustomDeployer.CreateJunction(Tf2CustomDeployer.DefaultTf2CustomPath, project.Name, project.Path);
             autoLinkName = project.Name;
@@ -398,7 +441,8 @@ public partial class LauncherWindow : Window
             RecentFilterPlaceholder.Visibility = string.IsNullOrEmpty(RecentFilterBox.Text) ? Visibility.Visible : Visibility.Collapsed;
         RenderRecentProjects();
     }
-    private void OpenWizard_Click(object sender, RoutedEventArgs e) => ShowWizard();
+    private void OpenWizard_Click(object sender, RoutedEventArgs e) => ShowWizard(model3D: false);
+    private void OpenModelModWizard_Click(object sender, RoutedEventArgs e) => ShowWizard(model3D: true);
     private void BackToHub_Click(object sender, RoutedEventArgs e) => ShowHub();
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)

@@ -106,11 +106,32 @@
                             </Border>
                             <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
                                 <TextBlock Text="Crear un nuevo HUD" FontSize="14.5" FontWeight="ExtraBold" Foreground="#FFFFFF"/>
-                                <TextBlock Text="Plantilla ToonHUD Base + Basic/Advanced + Git opcional"
+                                <TextBlock Text="Diseño visual sin código (Canva / VS Form) o Código VDF"
                                            FontSize="11" FontWeight="Normal" TextWrapping="Wrap" Foreground="#EFFFF0" Margin="0,2,0,0"/>
                             </StackPanel>
                             <Path Grid.Column="2" Data="{StaticResource IconChevronRight}" Width="14" Height="14"
                                   Stretch="Uniform" Fill="#FFFFFF" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Button>
+
+                    <Button x:Name="OpenModelModBtn" Style="{StaticResource DuoSecondaryButton}" Padding="14,11" Margin="0,0,0,10"
+                            HorizontalContentAlignment="Stretch" Click="OpenModelModWizard_Click">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="42"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource DuoPurpleBrush}" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconScheme}" Width="17" Height="17" Stretch="Uniform" Fill="#FFFFFF"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                <TextBlock Text="Crear Mod de Personaje 3D (Workshop)" FontSize="14" FontWeight="ExtraBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock Text="Carga .mdl / .qc, previsualiza en 3D y reemplaza una clase en .VPK"
+                                           FontSize="11" FontWeight="Normal" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <Path Grid.Column="2" Data="{StaticResource IconChevronRight}" Width="14" Height="14"
+                                  Stretch="Uniform" Fill="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                         </Grid>
                     </Button>
 
@@ -213,11 +234,19 @@
                                 <TextBlock Text="Volver"/>
                             </StackPanel>
                         </Button>
-                        <TextBlock Text="Crear un nuevo HUD (desde ToonHUD Base)" FontSize="19" FontWeight="ExtraBold"
+                        <TextBlock x:Name="WizHeaderTitle" Text="Crear Nuevo Proyecto TF2" FontSize="19" FontWeight="ExtraBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                     </StackPanel>
 
-                    <TextBlock Text="1. Nombre del HUD (se registra en info.vdf)" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,5"/>
+                    <TextBlock Text="Tipo de Proyecto" FontWeight="Bold" FontSize="12" Margin="0,0,0,5"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <RadioButton x:Name="WizKindHudRadio" Content="HUD Visual / VDF" Style="{StaticResource DuoPillToggle}"
+                                     GroupName="WizKind" IsChecked="True" FontSize="12" Padding="12,5" Margin="0,0,8,0" Click="WizKind_Click"/>
+                        <RadioButton x:Name="WizKindModel3DRadio" Content="Mod de Personaje 3D (Workshop)" Style="{StaticResource DuoPillToggle}"
+                                     GroupName="WizKind" FontSize="12" Padding="12,5" Click="WizKind_Click"/>
+                    </StackPanel>
+
+                    <TextBlock Text="1. Nombre del proyecto" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,5"/>
                     <TextBox x:Name="WizHudNameBox" Style="{StaticResource DuoInputBox}" Text="MiTF2HUD"
                              Margin="0,0,0,12" TextChanged="WizHudNameBox_TextChanged"/>
 
@@ -233,8 +262,18 @@
                         </Button>
                     </Grid>
 
-                    <TextBlock Text="3. Modo de trabajo inicial en el Editor" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,8"/>
-                    <Grid Margin="0,0,0,14">
+                    <!-- HUD-only options -->
+                    <StackPanel x:Name="WizHudOptionsPanel">
+                        <TextBlock Text="3. Estilo inicial del HUD" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,6"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <RadioButton x:Name="WizStarterStandardRadio" Content="Plantilla Visual Lista (ToonHUD)" Style="{StaticResource DuoPillToggle}"
+                                         GroupName="WizStarter" IsChecked="True" FontSize="11.5" Padding="10,4" Margin="0,0,8,0"/>
+                            <RadioButton x:Name="WizStarterMinimalRadio" Content="Lienzo Minimalista (Desde cero)" Style="{StaticResource DuoPillToggle}"
+                                         GroupName="WizStarter" FontSize="11.5" Padding="10,4"/>
+                        </StackPanel>
+
+                        <TextBlock Text="4. Modo de trabajo inicial en el Editor" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,8"/>
+                        <Grid Margin="0,0,0,14">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="12"/>
@@ -297,6 +336,15 @@
                             </RadioButton.Template>
                         </RadioButton>
                     </Grid>
+                    </StackPanel>
+
+                    <!-- 3D Model Mod options -->
+                    <StackPanel x:Name="WizModel3DOptionsPanel" Visibility="Collapsed" Margin="0,0,0,14">
+                        <TextBlock Text="3. Personaje (Clase de TF2 a reemplazar)" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,6"/>
+                        <ComboBox x:Name="WizTargetClassCombo" FontSize="12.5" Padding="8,5"/>
+                        <TextBlock Text="Dentro del estudio 3D podrás cargar el modelo (.mdl / .qc / .obj), rotarlo en 3D y empaquetarlo directo a .VPK en tf/custom."
+                                   TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
+                    </StackPanel>
 
                     <CheckBox x:Name="WizAutoLinkCheck" Content="Vincular automáticamente en Team Fortress 2 (tf/custom)"
                               Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>

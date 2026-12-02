@@ -328,25 +328,35 @@
                             <StackPanel>
                                 <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <TextBlock Text="Decoración y Textos Libres" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
-                                        <TextBlock Text="Se agregan a la vista actual o al HUD completo para moverlos y cambiar su color."
+                                        <TextBlock Text="Decoración, Imágenes y Textos Libres" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Haz clic o arrastra directo al lienzo para colocar en la posición exacta."
                                                    TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,8"/>
-                                        <Button Style="{StaticResource DuoBlueButton}" Margin="0,0,0,6" Click="AddCustomBox_Click">
+                                        <Button x:Name="ToolAddBoxBtn" Style="{StaticResource DuoBlueButton}" Margin="0,0,0,6" Click="AddCustomBox_Click" Tag="box"
+                                                ToolTip="Clic o arrastra al lienzo para crear una caja decorativa">
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                                 <Path Data="{StaticResource IconPlus}" Width="12" Height="12" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
                                                 <TextBlock Text="Caja Decorativa (Fondo)" FontSize="11"/>
                                             </StackPanel>
                                         </Button>
-                                        <Button Style="{StaticResource DuoGreenButton}" Margin="0,0,0,6" Click="AddCustomLabel_Click">
+                                        <Button x:Name="ToolAddLabelBtn" Style="{StaticResource DuoGreenButton}" Margin="0,0,0,6" Click="AddCustomLabel_Click" Tag="label"
+                                                ToolTip="Clic o arrastra al lienzo para crear un texto libre">
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                                 <Path Data="{StaticResource IconPlus}" Width="12" Height="12" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
                                                 <TextBlock Text="Texto Libre (Etiqueta)" FontSize="11"/>
                                             </StackPanel>
                                         </Button>
-                                        <Button Style="{StaticResource DuoPurpleButton}" Click="AddCustomBar_Click">
+                                        <Button x:Name="ToolAddBarBtn" Style="{StaticResource DuoPurpleButton}" Margin="0,0,0,6" Click="AddCustomBar_Click" Tag="bar"
+                                                ToolTip="Clic o arrastra al lienzo para crear una barra o acento">
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                                 <Path Data="{StaticResource IconPlus}" Width="12" Height="12" Stretch="Uniform" Fill="#FFFFFF" Margin="0,0,6,0"/>
                                                 <TextBlock Text="Barra de Color / Línea" FontSize="11"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ToolAddImageBtn" Style="{StaticResource DuoSecondaryButton}" Click="AddCustomImage_Click" Tag="image"
+                                                ToolTip="Clic o arrastra al lienzo para importar un PNG/JPG/TGA y convertirlo a VTF">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                                <Path Data="{StaticResource IconPlus}" Width="12" Height="12" Stretch="Uniform" Fill="{DynamicResource DuoBlueBrush}" Margin="0,0,6,0"/>
+                                                <TextBlock Text="Imagen PNG → VTF" FontSize="11" FontWeight="Bold"/>
                                             </StackPanel>
                                         </Button>
                                     </StackPanel>
@@ -775,6 +785,40 @@
                         <controls:WireframeCanvas x:Name="Wireframe" Grid.Row="1"/>
                         <controls:AnimTimelineControl x:Name="AnimTimeline" Grid.Row="1" Visibility="Collapsed"/>
 
+                        <!-- CONTEXTUAL FLOATING CANVA BAR (Docks above active selection on canvas) -->
+                        <Border x:Name="CanvasFloatingBar"
+                                Grid.Row="1"
+                                Panel.ZIndex="85"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Top"
+                                Background="{DynamicResource BgSurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderBrushStrong}"
+                                BorderThickness="1.5,1.5,1.5,3"
+                                CornerRadius="11"
+                                Padding="8,5"
+                                Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="FloatingBarTitle" Text="Elemento" FontSize="11" FontWeight="ExtraBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="2,0,8,0"/>
+                                <controls:DuoColorPickerControl x:Name="FloatingColorPicker" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                                  ToolTip="Cambiar color al instante"/>
+                                <Button Style="{StaticResource DuoSecondaryButton}" Padding="7,3" Margin="0,0,3,0"
+                                        Content="−" FontWeight="Bold" FontSize="12" Click="FloatingScaleMinus_Click"
+                                        ToolTip="Hacer 15% más pequeño"/>
+                                <Button Style="{StaticResource DuoSecondaryButton}" Padding="7,3" Margin="0,0,6,0"
+                                        Content="+" FontWeight="Bold" FontSize="12" Click="FloatingScalePlus_Click"
+                                        ToolTip="Hacer 15% más grande"/>
+                                <Button x:Name="FloatingVisibleBtn" Style="{StaticResource DuoSecondaryButton}" Padding="7,3" Margin="0,0,4,0"
+                                        Content="Ocultar" FontSize="10.5" Click="FloatingToggleVisible_Click"
+                                        ToolTip="Mostrar u ocultar en pantalla"/>
+                                <Button x:Name="FloatingDupBtn" Style="{StaticResource DuoSecondaryButton}" Padding="7,3" Margin="0,0,4,0"
+                                        Content="Duplicar" FontSize="10.5" Click="DuplicateCustomElement_Click" Visibility="Collapsed"/>
+                                <Button x:Name="FloatingDelBtn" Style="{StaticResource DuoSecondaryButton}" Padding="7,3"
+                                        Content="Borrar" FontSize="10.5" Foreground="{DynamicResource DuoRedBrush}" FontWeight="Bold"
+                                        Click="DeleteCustomElement_Click" Visibility="Collapsed"/>
+                            </StackPanel>
+                        </Border>
+
                         <!-- TOP FLOATING TOAST FEEDBACK BANNER (Cleanly inside canvas top margin, never covering toolbars) -->
                         <Border x:Name="TopToastBanner"
                                 Grid.Row="1"
@@ -823,6 +867,9 @@
                                 <StackPanel>
                                     <TextBlock x:Name="InspControlTitle" Text="Element" FontWeight="ExtraBold" FontSize="14"/>
                                     <TextBlock x:Name="InspControlClass" Text="CTFImagePanel" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <TextBlock x:Name="InspMultiNote" Visibility="Collapsed" FontSize="10.5" Foreground="{DynamicResource DuoBlueBrush}"
+                                               TextWrapping="Wrap" Margin="0,4,0,0"
+                                               Text="Intersección estilo Visual Studio: solo se muestran propiedades compatibles."/>
                                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                         <Border x:Name="InspInheritedBadge" Visibility="Collapsed"
                                                 Background="{DynamicResource DuoPurpleBrush}" CornerRadius="7" Padding="6,2" Margin="0,0,6,0">
@@ -857,17 +904,19 @@
                                         <Button Grid.Row="1" Grid.Column="2" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="4,5" Margin="2" Content="Inf-Der" Click="QuickAlign_Click" Tag="BottomRight"/>
                                     </Grid>
 
-                                    <TextBlock Text="Tamaño (Caja + Fuente)" FontWeight="Bold" FontSize="12" Margin="0,0,0,6"/>
-                                    <Grid Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Button Grid.Column="0" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="6,5" Margin="0,0,4,0"
-                                                Content="− Más chico" Click="ScaleElement_Click" Tag="0.85"/>
-                                        <Button Grid.Column="1" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="6,5" Margin="4,0,0,0"
-                                                Content="+ Más grande" Click="ScaleElement_Click" Tag="1.15"/>
-                                    </Grid>
+                                    <StackPanel x:Name="BasicSizeRow">
+                                        <TextBlock Text="Tamaño (Caja + Fuente)" FontWeight="Bold" FontSize="12" Margin="0,0,0,6"/>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="6,5" Margin="0,0,4,0"
+                                                    Content="− Más chico" Click="ScaleElement_Click" Tag="0.85"/>
+                                            <Button Grid.Column="1" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="6,5" Margin="4,0,0,0"
+                                                    Content="+ Más grande" Click="ScaleElement_Click" Tag="1.15"/>
+                                        </Grid>
+                                    </StackPanel>
 
                                     <StackPanel x:Name="BasicCustomTextRow" Visibility="Collapsed" Margin="0,0,0,8">
                                         <TextBlock Text="Texto visible" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
@@ -962,10 +1011,10 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                            <Border x:Name="InspColorsCard" Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
                                 <StackPanel>
                                     <TextBlock Text="Colores y Apariencia" FontWeight="Bold" FontSize="12" Margin="0,0,0,6"/>
-                                    <Grid Margin="0,2,0,6">
+                                    <Grid x:Name="InspFgRow" Margin="0,2,0,6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto" MinWidth="32"/>
@@ -976,7 +1025,7 @@
                                         </StackPanel>
                                         <controls:DuoColorPickerControl x:Name="InspFgPicker" Grid.Column="1" VerticalAlignment="Bottom"/>
                                     </Grid>
-                                    <Grid Margin="0,2,0,6">
+                                    <Grid x:Name="InspBgRow" Margin="0,2,0,6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto" MinWidth="32"/>
@@ -988,14 +1037,20 @@
                                         <controls:DuoColorPickerControl x:Name="InspBgPicker" Grid.Column="1" VerticalAlignment="Bottom"/>
                                     </Grid>
                                     <StackPanel x:Name="AdvancedPropsGroup">
-                                        <TextBlock Text="font" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        <TextBox x:Name="InspFont" Style="{StaticResource DuoInputBox}" Margin="0,2,0,6"/>
-                                        <TextBlock Text="labelText" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        <TextBox x:Name="InspLabelText" Style="{StaticResource DuoInputBox}" Margin="0,2,0,6"/>
-                                        <TextBlock Text="pin_to_sibling" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        <ComboBox x:Name="InspPinSibling" IsEditable="True" Margin="0,2,0,6"/>
-                                        <TextBlock Text="pin_to_sibling_corner (0..7)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        <ComboBox x:Name="InspPinCorner" Margin="0,2,0,0"/>
+                                        <StackPanel x:Name="InspFontRow">
+                                            <TextBlock Text="font" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <TextBox x:Name="InspFont" Style="{StaticResource DuoInputBox}" Margin="0,2,0,6"/>
+                                        </StackPanel>
+                                        <StackPanel x:Name="InspLabelTextRow">
+                                            <TextBlock Text="labelText" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <TextBox x:Name="InspLabelText" Style="{StaticResource DuoInputBox}" Margin="0,2,0,6"/>
+                                        </StackPanel>
+                                        <StackPanel x:Name="InspPinRow">
+                                            <TextBlock Text="pin_to_sibling" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <ComboBox x:Name="InspPinSibling" IsEditable="True" Margin="0,2,0,6"/>
+                                            <TextBlock Text="pin_to_sibling_corner (0..7)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <ComboBox x:Name="InspPinCorner" Margin="0,2,0,0"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -1026,6 +1081,9 @@
 
             <!-- USER GUIDES FULL OVERLAY (Columns 1..7 when NavUserGuides is active) -->
             <controls:UserGuidesView x:Name="UserGuidesPanel" Grid.Column="1" Grid.ColumnSpan="7" Panel.ZIndex="50" Visibility="Collapsed"/>
+
+            <!-- 3D CHARACTER MOD STUDIO OVERLAY (Active when opening a ModelMod3D project) -->
+            <controls:ModelPreview3DControl x:Name="ModelStudio3DView" Grid.Column="0" Grid.ColumnSpan="8" Panel.ZIndex="60" Visibility="Collapsed"/>
         </Grid>
 
         <!-- BOTTOM PANEL: Linter Diagnostics & TF2 NetCon Console -->
