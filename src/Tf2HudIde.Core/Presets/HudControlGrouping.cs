@@ -30,7 +30,26 @@ public static class HudControlGrouping
         ["TargetIDBG"] = "Fondo TargetID",
         ["SpectatorGUIHealth"] = "Vida del Objetivo",
         ["DamageAccountValue"] = "Números de Daño",
-        ["HudDeathNotice"] = "Killfeed (Bajas)"
+        ["HudDeathNotice"] = "Killfeed (Bajas)",
+        ["Background"] = "Fondo Menú Principal",
+        ["ColorOverlay"] = "Tinte del Menú",
+        ["G_MenuPanel"] = "Botones Menú Principal",
+        ["G_FriendsPanel"] = "Panel de Amigos",
+        ["G_Wall"] = "Barra Lateral del Menú",
+        ["BackgroundFooter"] = "Barra Inferior (Footer)",
+        ["TFLogoImage"] = "Logo TF2",
+        ["TFCharacterImage"] = "Personaje 3D Menú",
+        ["RankModelPanel"] = "Medalla de Rango",
+        ["HudMatchStatus"] = "Panel Match Status",
+        ["CountdownLabel"] = "Cuenta Regresiva",
+        ["BlueTeamPanel"] = "Equipo BLU (Match)",
+        ["RedTeamPanel"] = "Equipo RED (Match)",
+        ["HudItemEffectMeter"] = "Medidor de Clase",
+        ["ItemEffectMeter"] = "Barra del Medidor",
+        ["ItemEffectMeterLabel"] = "Etiqueta del Medidor",
+        ["FreezePanel"] = "Panel FreezeCam",
+        ["FreezePanelBase"] = "Tarjeta FreezeCam",
+        ["FreezeLabel"] = "Texto FreezeCam"
     };
 
     private static readonly string[] LinkSuffixes =

@@ -35,7 +35,15 @@ public sealed record SolvedControlBox(
     int TextInsetY = 0,
     bool PaintBackground = true,
     double ParentOffsetX = 0,
-    double ParentOffsetY = 0
+    double ParentOffsetY = 0,
+    bool PaintBorder = true,
+    string? DrawColorRaw = null,
+    int SrcCornerWidth = 0,
+    int SrcCornerHeight = 0,
+    string? DefaultFgColorRaw = null,
+    string? DefaultBgColorRaw = null,
+    int DrawCornerWidth = -1,
+    int DrawCornerHeight = -1
 );
 
 public sealed class VguiLayoutSolver
@@ -144,10 +152,11 @@ public sealed class VguiLayoutSolver
                     : box;
 
                 if (adj.X < -200 || adj.Y < -200 || adj.X > vw + 200 || adj.Y > VirtualHeight + 200) continue;
-                // Avoid stacking weapon-specific AmmoNoClip, Vaccinator charges, or center Crosshair overlays in full HUD view
+                // Avoid stacking weapon-specific AmmoNoClip, Vaccinator charges, center Crosshair overlays, or engine-toggled condition icons
                 if (adj.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
                     adj.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
-                    adj.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase)) continue;
+                    adj.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase) ||
+                    IsEngineToggledConditionIcon(adj.SectionKey)) continue;
                 combined.Add(adj);
             }
         }
@@ -188,6 +197,25 @@ public sealed class VguiLayoutSolver
             return killfeed;
         }
 
+        if (rel.Equals("resource/ui/huditemeffectmeter.res", StringComparison.OrdinalIgnoreCase))
+        {
+            return boxes.Where(b =>
+                b.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase) ||
+                b.SectionKey.Equals("HudItemEffectMeter", StringComparison.OrdinalIgnoreCase) ||
+                b.SectionKey.Equals("ItemEffectMeter", StringComparison.OrdinalIgnoreCase) ||
+                b.SectionKey.Equals("ItemEffectMeterLabel", StringComparison.OrdinalIgnoreCase) ||
+                b.SectionKey.Equals("OutlineBorder", StringComparison.OrdinalIgnoreCase) ||
+                b.Visible).OrderBy(b => b.ZPos).ToList();
+        }
+
+        if (rel.Equals("resource/ui/hudmatchstatus.res", StringComparison.OrdinalIgnoreCase))
+        {
+            return boxes.Where(b =>
+                b.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase) ||
+                (b.Visible && b.Alpha > 0 &&
+                 !b.SectionKey.Equals("RoundSignModel", StringComparison.OrdinalIgnoreCase))).OrderBy(b => b.ZPos).ToList();
+        }
+
         var filtered = new List<SolvedControlBox>();
         foreach (var box in boxes)
         {
@@ -195,9 +223,12 @@ public sealed class VguiLayoutSolver
             if (!isCustom)
             {
                 bool isFullTransparentContainer = box.Width >= vw * 0.85 && box.Height >= 400 &&
-                    string.IsNullOrWhiteSpace(box.FillColorRaw) && string.IsNullOrWhiteSpace(box.BgColorRaw);
+                    string.IsNullOrWhiteSpace(box.FillColorRaw) &&
+                    string.IsNullOrWhiteSpace(box.BgColorRaw) &&
+                    string.IsNullOrWhiteSpace(box.ImagePath);
                 if (isFullTransparentContainer) continue;
                 if (!box.Visible || box.Alpha == 0) continue;
+                if (box.SectionKey.Equals("icon_generator", StringComparison.OrdinalIgnoreCase)) continue;
                 if (box.X < -200 || box.Y < -200 || box.X > vw + 200 || box.Y > VirtualHeight + 200) continue;
                 if (box.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
                     box.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
@@ -384,13 +415,27 @@ public sealed class VguiLayoutSolver
 
         foreach (var sec in parentSection.Sections)
         {
-            // Skip meta sections like "Colors" or "If_mvm" pseudo blocks unless they look like controls
+            if (IsVguiConditionalOrMetaSection(sec.Key))
+                continue;
+
             var fieldName = sec.GetValue("fieldName", minmode, platform) ?? sec.Key;
             var controlName = sec.GetValue("ControlName", minmode, platform) ?? string.Empty;
 
-            // Compute width & height first (since cs-/rs- depend on self size!)
-            double w = ResolveAxisSize(sec.GetValue("wide", minmode, platform), parentW, 60);
-            double h = ResolveAxisSize(sec.GetValue("tall", minmode, platform), parentH, 24);
+            // Compute width & height first (handling o-prefixed aspect ratios like "o1.6" or "o0.628")
+            var wideRaw = sec.GetValue("wide", minmode, platform);
+            var tallRaw = sec.GetValue("tall", minmode, platform);
+            double w;
+            double h;
+            if (!string.IsNullOrWhiteSpace(wideRaw) && wideRaw.Trim().StartsWith("o", StringComparison.OrdinalIgnoreCase))
+            {
+                h = ResolveAxisSize(tallRaw, parentH, 24, parentW);
+                w = ResolveAxisSize(wideRaw, parentW, 60, h);
+            }
+            else
+            {
+                w = ResolveAxisSize(wideRaw, parentW, 60, parentH);
+                h = ResolveAxisSize(tallRaw, parentH, 24, w);
+            }
             double x = ResolveAxisPos(sec.GetValue("xpos", minmode, platform), parentW, w, 0);
             double y = ResolveAxisPos(sec.GetValue("ypos", minmode, platform), parentH, h, 0);
 
@@ -459,6 +504,19 @@ public sealed class VguiLayoutSolver
             var paintBgRaw = sec.GetValue("paintbackground", minmode, platform);
             bool paintBg = string.IsNullOrWhiteSpace(paintBgRaw) || paintBgRaw == "1" ||
                            paintBgRaw.Equals("true", StringComparison.OrdinalIgnoreCase);
+            var paintBorderRaw = sec.GetValue("paintborder", minmode, platform);
+            bool paintBorder = string.IsNullOrWhiteSpace(paintBorderRaw) || paintBorderRaw == "1" ||
+                               paintBorderRaw.Equals("true", StringComparison.OrdinalIgnoreCase);
+            var subImageSec = sec.FindSection("SubImage");
+            var imagePath = sec.GetValue("image", minmode, platform) ?? subImageSec?.GetValue("image", minmode, platform);
+            var drawColorRaw = sec.GetValue("drawcolor", minmode, platform)
+                               ?? sec.GetValue("image_drawcolor", minmode, platform)
+                               ?? subImageSec?.GetValue("drawcolor", minmode, platform);
+            var defaultFgRaw = sec.GetValue("defaultFgColor_override", minmode, platform);
+            var defaultBgRaw = sec.GetValue("defaultBgColor_override", minmode, platform);
+
+            int drawCW = int.TryParse(sec.GetValue("draw_corner_width", minmode, platform), out var dcw) ? dcw : -1;
+            int drawCH = int.TryParse(sec.GetValue("draw_corner_height", minmode, platform), out var dch) ? dch : -1;
 
             result.Add(new SolvedControlBox(
                 item.SectionKey,
@@ -475,31 +533,57 @@ public sealed class VguiLayoutSolver
                 sec.GetValue("fillcolor", minmode, platform),
                 sec.GetValue("fgcolor_override", minmode, platform)
                     ?? sec.GetValue("fgcolor", minmode, platform)
-                    ?? sec.GetValue("defaultFgColor_override", minmode, platform),
+                    ?? defaultFgRaw,
                 sec.GetValue("bgcolor_override", minmode, platform)
                     ?? sec.GetValue("bgcolor", minmode, platform)
-                    ?? sec.GetValue("defaultBgColor_override", minmode, platform),
+                    ?? defaultBgRaw,
                 sec.GetValue("labelText", minmode, platform),
                 sec.GetValue("font", minmode, platform),
                 sec.GetValue("textAlignment", minmode, platform),
-                sec.GetValue("image", minmode, platform),
+                imagePath,
                 item.PinToSibling,
                 item.IsInherited,
                 sec.Line,
                 children,
                 sourceFilePath,
-                sec.GetValue("border", minmode, platform),
+                sec.GetValue("border", minmode, platform) ?? sec.GetValue("border_default", minmode, platform),
                 sec.GetValue("teambg_2", minmode, platform),
                 sec.GetValue("teambg_3", minmode, platform),
                 (int)ParseDouble(sec.GetValue("textinsetx", minmode, platform) ?? "0", 0),
                 (int)ParseDouble(sec.GetValue("textinsety", minmode, platform) ?? "0", 0),
-                paintBg));
+                paintBg,
+                0,
+                0,
+                paintBorder,
+                drawColorRaw,
+                (int)ParseDouble(sec.GetValue("src_corner_width", minmode, platform) ?? "0", 0),
+                (int)ParseDouble(sec.GetValue("src_corner_height", minmode, platform) ?? "0", 0),
+                defaultFgRaw,
+                defaultBgRaw,
+                drawCW,
+                drawCH));
         }
 
         return result;
     }
 
-    public static double ResolveAxisSize(string? expr, double parentSize, double fallback)
+    private static bool IsEngineToggledConditionIcon(string key) =>
+        key.Equals("RecIndicator", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("HealthDeathWarning", StringComparison.OrdinalIgnoreCase) ||
+        (key.StartsWith("PlayerStatus", StringComparison.OrdinalIgnoreCase) &&
+         !key.Contains("Health", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsVguiConditionalOrMetaSection(string key) =>
+        key.StartsWith("if_", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("Colors", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("Fonts", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("Borders", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("model", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("animation", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("button_kv", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("SaxxySettings", StringComparison.OrdinalIgnoreCase);
+
+    public static double ResolveAxisSize(string? expr, double parentSize, double fallback, double otherAxisSize = 0)
     {
         if (string.IsNullOrWhiteSpace(expr)) return fallback;
         var s = expr.Trim().ToLowerInvariant();
@@ -513,6 +597,11 @@ public sealed class VguiLayoutSolver
         {
             double pct = ParseDouble(s[1..], 1);
             return parentSize * pct;
+        }
+        if (s.StartsWith('o'))
+        {
+            double mult = ParseDouble(s[1..], 1);
+            return (otherAxisSize > 0 ? otherAxisSize : parentSize) * mult;
         }
         return ParseDouble(s, fallback);
     }

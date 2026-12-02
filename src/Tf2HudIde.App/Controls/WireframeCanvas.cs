@@ -32,6 +32,9 @@ public sealed class WireframeCanvas : FrameworkElement
     private string? _hoveredKey;
     private bool _showHidden;
     private bool _mockInGame;
+    private bool _pureInGamePreview;
+    private bool _showTvmPreview;
+    private bool _isCompositeHudView;
     private bool _snapEnabled = true;
     private bool _groupShadows = true;
     private bool _friendlyLabels;
@@ -46,18 +49,25 @@ public sealed class WireframeCanvas : FrameworkElement
     private HashSet<string> _warningKeys = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly FontPreviewLoader _fontLoader = new();
-    private readonly Dictionary<string, BitmapSource?> _vtfCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Path, string TintKey), BitmapSource?> _vtfCache = new();
     private readonly Dictionary<string, BitmapSource?> _backdropCache = new(StringComparer.OrdinalIgnoreCase);
     private string? _lastBackdropSourceNote;
 
     // Viewport transform cache
     private Rect _viewportRect;
     private double _scale = 1.0;
+    private double _zoomFactor = 1.0;
+    private Point _panOffset = new(0, 0);
+    private readonly HashSet<string> _selectedKeys = new(StringComparer.OrdinalIgnoreCase);
 
-    // Drag / Resize / Snap state
-    private enum DragMode { None, Move, Resize }
+    // Drag / Resize / Snap / Pan / Marquee state
+    private enum DragMode { None, Move, Resize, Pan, MarqueeSelect }
     private DragMode _dragMode = DragMode.None;
     private Point _dragStartMouse;
+    private Point _panStartOffset;
+    private Rect _marqueeRect;
+    private HashSet<string> _marqueePreSelected = new(StringComparer.OrdinalIgnoreCase);
+    private SolvedControlBox? _marqueeContainerFallback;
     private SolvedControlBox? _dragBox;
     private double _dragOrigX, _dragOrigY, _dragOrigW, _dragOrigH;
     private readonly List<(string SectionKey, string? SourceFile, double OrigX, double OrigY)> _dragGroupSiblings = [];
@@ -65,7 +75,10 @@ public sealed class WireframeCanvas : FrameworkElement
     private double? _snapLineY;
 
     public event EventHandler<SolvedControlBox?>? BoxSelected;
+    public event EventHandler<IReadOnlyList<SolvedControlBox>>? MultiSelectionChanged;
     public event EventHandler<(SolvedControlBox Box, double NewX, double NewY, double NewW, double NewH)>? BoxGeometryCommitted;
+    public event EventHandler<(IReadOnlyList<SolvedControlBox> Boxes, double DeltaX, double DeltaY)>? MultiBoxesMoved;
+    public event EventHandler<double>? ZoomChanged;
 
     public WireframeCanvas()
     {
@@ -83,6 +96,24 @@ public sealed class WireframeCanvas : FrameworkElement
     {
         get => _mockInGame;
         set { _mockInGame = value; InvalidateVisual(); }
+    }
+
+    public bool PureInGamePreview
+    {
+        get => _pureInGamePreview;
+        set { _pureInGamePreview = value; InvalidateVisual(); }
+    }
+
+    public bool ShowTvmPreview
+    {
+        get => _showTvmPreview;
+        set { _showTvmPreview = value; InvalidateVisual(); }
+    }
+
+    public bool IsCompositeHudView
+    {
+        get => _isCompositeHudView;
+        set { _isCompositeHudView = value; InvalidateVisual(); }
     }
 
     public bool SnapEnabled
@@ -129,6 +160,7 @@ public sealed class WireframeCanvas : FrameworkElement
             _tf2Directory = value ?? string.Empty;
             _backdropCache.Clear();
             _vtfCache.Clear();
+            Tf2LocalizationTokens.SetTf2Directory(_tf2Directory);
             if (!string.IsNullOrEmpty(_projectRoot))
                 _fontLoader.LoadFromProject(_projectRoot, _tf2Directory);
             InvalidateVisual();
@@ -165,7 +197,32 @@ public sealed class WireframeCanvas : FrameworkElement
     public string? SelectedKey
     {
         get => _selectedKey;
-        set { _selectedKey = value; InvalidateVisual(); }
+        set
+        {
+            _selectedKey = value;
+            _selectedKeys.Clear();
+            if (!string.IsNullOrEmpty(value)) _selectedKeys.Add(value);
+            InvalidateVisual();
+        }
+    }
+
+    public IReadOnlyCollection<string> SelectedKeys => _selectedKeys;
+
+    public double ZoomFactor => _zoomFactor;
+
+    public void ResetZoomAndPan()
+    {
+        _zoomFactor = 1.0;
+        _panOffset = new Point(0, 0);
+        ZoomChanged?.Invoke(this, _zoomFactor);
+        InvalidateVisual();
+    }
+
+    public void SetZoomFactor(double factor)
+    {
+        _zoomFactor = Math.Clamp(factor, 0.5, 4.0);
+        ZoomChanged?.Invoke(this, _zoomFactor);
+        InvalidateVisual();
     }
 
     public IReadOnlyList<SolvedControlBox> SceneBoxes => _boxes;
@@ -187,6 +244,65 @@ public sealed class WireframeCanvas : FrameworkElement
             VguiLayoutSolver.GetVirtualWidth(aspectRatio),
             VguiLayoutSolver.VirtualHeight);
         InvalidateVisual();
+    }
+
+    public RenderTargetBitmap RenderCleanHudBitmap(double outputScale = 1.5)
+    {
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        double vh = VguiLayoutSolver.VirtualHeight;
+        int pixelW = Math.Max(320, (int)Math.Round(vw * outputScale));
+        int pixelH = Math.Max(240, (int)Math.Round(vh * outputScale));
+
+        var savedViewport = _viewportRect;
+        var savedScale = _scale;
+        var savedPure = _pureInGamePreview;
+        var savedMock = _mockInGame;
+        var savedSelected = _selectedKey;
+        var savedHovered = _hoveredKey;
+        var savedSelectedSet = new HashSet<string>(_selectedKeys, StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            _viewportRect = new Rect(0, 0, pixelW, pixelH);
+            _scale = pixelH / vh;
+            _pureInGamePreview = true;
+            _mockInGame = true;
+            _selectedKey = null;
+            _hoveredKey = null;
+            _selectedKeys.Clear();
+
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                var blueBrush = TryFindResource("DuoBlueBrush") as Brush ?? Brushes.DeepSkyBlue;
+                var purpleBrush = TryFindResource("DuoPurpleBrush") as Brush ?? Brushes.MediumPurple;
+                var greenBrush = TryFindResource("DuoGreenBrush") as Brush ?? Brushes.LimeGreen;
+                var yellowBrush = TryFindResource("DuoYellowBrush") as Brush ?? Brushes.Gold;
+                var textPrimary = TryFindResource("TextPrimaryBrush") as Brush ?? Brushes.White;
+                var textMuted = TryFindResource("TextMutedBrush") as Brush ?? Brushes.Gray;
+                var gridBrush = TryFindResource("CanvasGridBrush") as Brush ?? Brushes.DimGray;
+
+                RenderViewport(dc, _viewportRect, vw, vh, pureMode: true, drawFrameBorder: false,
+                    null, gridBrush, blueBrush, purpleBrush, greenBrush, yellowBrush, textPrimary, textMuted);
+            }
+
+            var rtb = new RenderTargetBitmap(pixelW, pixelH, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(dv);
+            rtb.Freeze();
+            return rtb;
+        }
+        finally
+        {
+            _viewportRect = savedViewport;
+            _scale = savedScale;
+            _pureInGamePreview = savedPure;
+            _mockInGame = savedMock;
+            _selectedKey = savedSelected;
+            _hoveredKey = savedHovered;
+            _selectedKeys.Clear();
+            foreach (var k in savedSelectedSet)
+                _selectedKeys.Add(k);
+        }
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -214,13 +330,56 @@ public sealed class WireframeCanvas : FrameworkElement
         double pad = 28;
         double availW = Math.Max(40, w - pad * 2);
         double availH = Math.Max(40, h - pad * 2);
-        _scale = Math.Min(availW / vw, availH / vh);
+        _scale = Math.Min(availW / vw, availH / vh) * _zoomFactor;
 
         double drawW = vw * _scale;
         double drawH = vh * _scale;
-        double vx = (w - drawW) / 2.0;
-        double vy = (h - drawH) / 2.0;
+        double vx = (w - drawW) / 2.0 + _panOffset.X;
+        double vy = (h - drawH) / 2.0 + _panOffset.Y;
         _viewportRect = new Rect(vx, vy, drawW, drawH);
+
+        RenderViewport(dc, _viewportRect, vw, vh, _pureInGamePreview, drawFrameBorder: true,
+            borderStrong, gridBrush, blueBrush, purpleBrush, greenBrush, yellowBrush, textPrimary, textMuted);
+
+        if (!_pureInGamePreview)
+        {
+            var stateTag = _mockInGame && _mockState != HudMockState.Normal
+                ? _mockState switch
+                {
+                    HudMockState.LowHealth => " · Vida Crítica",
+                    HudMockState.Overheal => " · Overheal",
+                    HudMockState.UberReady => " · Über 100%",
+                    _ => string.Empty
+                }
+                : string.Empty;
+            var teamTag = _mockInGame ? $" · {(_teamPreview == HudTeamPreview.Red ? "RED" : "BLU")}" : string.Empty;
+            var animTag = !string.IsNullOrWhiteSpace(_activeAnimLabel) ? $" · ▶ {_activeAnimLabel}" : string.Empty;
+            var mapTag = !string.IsNullOrWhiteSpace(_lastBackdropSourceNote) ? $" · {_lastBackdropSourceNote}" : string.Empty;
+            var modeTag = _mockInGame ? $" · Mock In-Game{stateTag}{teamTag}" : string.Empty;
+            var warnTag = _warningKeys.Count > 0 ? $" · {_warningKeys.Count} solape/borde" : string.Empty;
+            var ratioLabel = $"{(int)Math.Round(vw)}x480 (TF2 Virtual{modeTag}{animTag}{mapTag}{warnTag})";
+            var ft = CreateText(ratioLabel, 11, textMuted, FontWeights.SemiBold);
+            dc.DrawText(ft, new Point(vx + 6, vy - 18));
+        }
+    }
+
+    private void RenderViewport(
+        DrawingContext dc,
+        Rect vp,
+        double vw,
+        double vh,
+        bool pureMode,
+        bool drawFrameBorder,
+        Brush? borderStrong,
+        Brush gridBrush,
+        Brush blueBrush,
+        Brush purpleBrush,
+        Brush greenBrush,
+        Brush yellowBrush,
+        Brush textPrimary,
+        Brush textMuted)
+    {
+        double vx = vp.X, vy = vp.Y, drawW = vp.Width, drawH = vp.Height;
 
         Brush frameFill = _backdropMode switch
         {
@@ -240,11 +399,17 @@ public sealed class WireframeCanvas : FrameworkElement
                 Color.FromRgb(168, 128, 96),
                 Color.FromRgb(74, 52, 42),
                 90),
-            _ => new SolidColorBrush(Color.FromArgb(24, 28, 176, 246))
+            _ => pureMode
+                ? new SolidColorBrush(Color.FromRgb(18, 22, 28))
+                : new SolidColorBrush(Color.FromArgb(24, 28, 176, 246))
         };
-        dc.DrawRoundedRectangle(frameFill, new Pen(borderStrong, 2), _viewportRect, 8, 8);
 
-        dc.PushClip(new RectangleGeometry(_viewportRect));
+        if (drawFrameBorder && borderStrong != null)
+            dc.DrawRoundedRectangle(frameFill, new Pen(borderStrong, 2), vp, 8, 8);
+        else
+            dc.DrawRectangle(frameFill, null, vp);
+
+        dc.PushClip(new RectangleGeometry(vp));
         bool hasMapPhoto = false;
         if (_backdropMode is CanvasBackdropMode.MapUpward or CanvasBackdropMode.MapBadlands)
         {
@@ -258,7 +423,7 @@ public sealed class WireframeCanvas : FrameworkElement
                     ? new Rect(vx - (drawH * imgAspect - drawW) / 2.0, vy, drawH * imgAspect, drawH)
                     : new Rect(vx, vy - (drawW / imgAspect - drawH) / 2.0, drawW, drawW / imgAspect);
                 dc.DrawImage(mapBmp, destRect);
-                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(32, 0, 0, 0)), null, _viewportRect);
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(32, 0, 0, 0)), null, vp);
             }
         }
         else
@@ -279,42 +444,48 @@ public sealed class WireframeCanvas : FrameworkElement
             dc.DrawRoundedRectangle(groundBrush, null, horizonRect, 0, 0);
         }
 
-        var gridColor = gridBrush is SolidColorBrush gsc ? gsc.Color : Colors.DimGray;
-        byte gridAlpha = hasMapPhoto ? (byte)36 : _mockInGame ? (byte)70 : gridColor.A;
-        var gridPen = new Pen(new SolidColorBrush(Color.FromArgb(gridAlpha, gridColor.R, gridColor.G, gridColor.B)), 0.7);
-        for (double gx = 24; gx < vw; gx += 24)
+        if (!pureMode)
         {
-            double sx = vx + gx * _scale;
-            dc.DrawLine(gridPen, new Point(sx, vy), new Point(sx, vy + drawH));
-        }
-        for (double gy = 24; gy < vh; gy += 24)
-        {
-            double sy = vy + gy * _scale;
-            dc.DrawLine(gridPen, new Point(vx, sy), new Point(vx + drawW, sy));
-        }
+            var gridColor = gridBrush is SolidColorBrush gsc ? gsc.Color : Colors.DimGray;
+            byte gridAlpha = hasMapPhoto ? (byte)36 : _mockInGame ? (byte)70 : gridColor.A;
+            var gridPen = new Pen(new SolidColorBrush(Color.FromArgb(gridAlpha, gridColor.R, gridColor.G, gridColor.B)), 0.7);
+            for (double gx = 24; gx < vw; gx += 24)
+            {
+                double sx = vx + gx * _scale;
+                dc.DrawLine(gridPen, new Point(sx, vy), new Point(sx, vy + drawH));
+            }
+            for (double gy = 24; gy < vh; gy += 24)
+            {
+                double sy = vy + gy * _scale;
+                dc.DrawLine(gridPen, new Point(vx, sy), new Point(vx + drawW, sy));
+            }
 
-        var centerPen = new Pen(blueBrush, _mockInGame ? 0.6 : 1.0) { DashStyle = DashStyles.Dash };
-        dc.DrawLine(centerPen, new Point(vx + drawW / 2.0, vy), new Point(vx + drawW / 2.0, vy + drawH));
-        dc.DrawLine(centerPen, new Point(vx, vy + drawH / 2.0), new Point(vx + drawW, vy + drawH / 2.0));
+            var centerPen = new Pen(blueBrush, _mockInGame ? 0.6 : 1.0) { DashStyle = DashStyles.Dash };
+            dc.DrawLine(centerPen, new Point(vx + drawW / 2.0, vy), new Point(vx + drawW / 2.0, vy + drawH));
+            dc.DrawLine(centerPen, new Point(vx, vy + drawH / 2.0), new Point(vx + drawW, vy + drawH / 2.0));
+        }
 
         var flatLookup = new Dictionary<string, SolvedControlBox>(StringComparer.OrdinalIgnoreCase);
         FlattenLookup(_boxes, flatLookup);
 
         DrawBoxList(dc, _boxes, 0, 0, flatLookup, blueBrush, purpleBrush, greenBrush, yellowBrush, textPrimary, textMuted);
 
-        // Magnetic Snap Guides during drag
-        if (_snapLineX.HasValue)
+        if (!pureMode)
         {
-            double sx = vx + _snapLineX.Value * _scale;
-            dc.DrawLine(new Pen(purpleBrush, 1.5) { DashStyle = DashStyles.Dash }, new Point(sx, vy), new Point(sx, vy + drawH));
-        }
-        if (_snapLineY.HasValue)
-        {
-            double sy = vy + _snapLineY.Value * _scale;
-            dc.DrawLine(new Pen(purpleBrush, 1.5) { DashStyle = DashStyles.Dash }, new Point(vx, sy), new Point(vx + drawW, sy));
+            // Magnetic Snap Guides during drag
+            if (_snapLineX.HasValue)
+            {
+                double sx = vx + _snapLineX.Value * _scale;
+                dc.DrawLine(new Pen(purpleBrush, 1.5) { DashStyle = DashStyles.Dash }, new Point(sx, vy), new Point(sx, vy + drawH));
+            }
+            if (_snapLineY.HasValue)
+            {
+                double sy = vy + _snapLineY.Value * _scale;
+                dc.DrawLine(new Pen(purpleBrush, 1.5) { DashStyle = DashStyles.Dash }, new Point(vx, sy), new Point(vx + drawW, sy));
+            }
         }
 
-        // Optional Center Crosshair overlay preview
+        // Optional Center Crosshair overlay preview (belongs to actual in-game HUD!)
         if (_showCenterCrosshair && !string.IsNullOrWhiteSpace(_centerCrosshairImagePath))
         {
             var xhairBmp = ResolveVtfBitmap(_centerCrosshairImagePath);
@@ -327,23 +498,13 @@ public sealed class WireframeCanvas : FrameworkElement
         }
         dc.Pop();
 
-        var stateTag = _mockInGame && _mockState != HudMockState.Normal
-            ? _mockState switch
-            {
-                HudMockState.LowHealth => " · Vida Crítica",
-                HudMockState.Overheal => " · Overheal",
-                HudMockState.UberReady => " · Über 100%",
-                _ => string.Empty
-            }
-            : string.Empty;
-        var teamTag = _mockInGame ? $" · {(_teamPreview == HudTeamPreview.Red ? "RED" : "BLU")}" : string.Empty;
-        var animTag = !string.IsNullOrWhiteSpace(_activeAnimLabel) ? $" · ▶ {_activeAnimLabel}" : string.Empty;
-        var mapTag = !string.IsNullOrWhiteSpace(_lastBackdropSourceNote) ? $" · {_lastBackdropSourceNote}" : string.Empty;
-        var modeTag = _mockInGame ? $" · Mock In-Game{stateTag}{teamTag}" : string.Empty;
-        var warnTag = _warningKeys.Count > 0 ? $" · {_warningKeys.Count} solape/borde" : string.Empty;
-        var ratioLabel = $"{(int)Math.Round(vw)}x480 (TF2 Virtual{modeTag}{animTag}{mapTag}{warnTag})";
-        var ft = CreateText(ratioLabel, 11, textMuted, FontWeights.SemiBold);
-        dc.DrawText(ft, new Point(vx + 6, vy - 18));
+        // Blue marquee selection rectangle ("cuadrito azul") drawn over canvas while dragging
+        if (!pureMode && _dragMode == DragMode.MarqueeSelect && _marqueeRect.Width >= 2 && _marqueeRect.Height >= 2)
+        {
+            var marqueeFill = new SolidColorBrush(Color.FromArgb(48, 28, 176, 246));
+            var marqueePen = new Pen(new SolidColorBrush(Color.FromRgb(28, 176, 246)), 1.5);
+            dc.DrawRectangle(marqueeFill, marqueePen, _marqueeRect);
+        }
     }
 
     private void DrawBoxList(
@@ -382,13 +543,17 @@ public sealed class WireframeCanvas : FrameworkElement
                 Math.Max(4, box.Width * _scale),
                 Math.Max(4, box.Height * _scale));
 
-            bool isSelected = string.Equals(box.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase);
-            bool isHovered = string.Equals(box.SectionKey, _hoveredKey, StringComparison.OrdinalIgnoreCase);
+            bool isSelected = !_pureInGamePreview &&
+                              (string.Equals(box.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase) ||
+                               _selectedKeys.Contains(box.SectionKey));
+            bool isHovered = !_pureInGamePreview &&
+                             string.Equals(box.SectionKey, _hoveredKey, StringComparison.OrdinalIgnoreCase);
 
             bool isFullScreenContainer = box.Width >= _viewportRect.Width / _scale * 0.92 &&
                                          box.Height >= 440 &&
                                          string.IsNullOrWhiteSpace(box.FillColorRaw) &&
-                                         string.IsNullOrWhiteSpace(box.BgColorRaw);
+                                         string.IsNullOrWhiteSpace(box.BgColorRaw) &&
+                                         string.IsNullOrWhiteSpace(box.ImagePath);
 
             double animAlphaFactor = 1.0;
             if (_activeAnimFrame != null)
@@ -400,6 +565,13 @@ public sealed class WireframeCanvas : FrameworkElement
                 }
             }
 
+            HudBorderDef? borderDef = null;
+            if (_mockInGame && !isFullScreenContainer && box.PaintBorder &&
+                !string.IsNullOrWhiteSpace(box.BorderName) && _scheme != null)
+            {
+                _scheme.Borders.TryGetValue(box.BorderName.Trim(), out borderDef);
+            }
+
             Color baseColor = ResolvePreviewColor(box, blue);
             if (_activeAnimFrame != null &&
                 (_activeAnimFrame.BgColorOverrides.TryGetValue(box.SectionKey, out var bgOv) ||
@@ -408,54 +580,152 @@ public sealed class WireframeCanvas : FrameworkElement
                 baseColor = Color.FromArgb(bgOv.A, bgOv.R, bgOv.G, bgOv.B);
             }
 
-            bool hasExplicitPanelFill = box.PaintBackground &&
-                (!string.IsNullOrWhiteSpace(box.FillColorRaw) || !string.IsNullOrWhiteSpace(box.BgColorRaw));
+            bool isImageButton = box.ControlName.Equals("CExImageButton", StringComparison.OrdinalIgnoreCase);
+            bool isProgressBar = box.ControlName.Equals("ContinuousProgressBar", StringComparison.OrdinalIgnoreCase) ||
+                                 box.SectionKey.Equals("ChargeMeter", StringComparison.OrdinalIgnoreCase) ||
+                                 box.SectionKey.StartsWith("ItemEffectMeter", StringComparison.OrdinalIgnoreCase);
+
+            bool hasExplicitPanelFill = (box.PaintBackground &&
+                (!string.IsNullOrWhiteSpace(box.FillColorRaw) ||
+                 !string.IsNullOrWhiteSpace(box.BgColorRaw) ||
+                 (isImageButton && !string.IsNullOrWhiteSpace(box.DefaultBgColorRaw)))) ||
+                (_mockInGame && (box.FieldName.Contains("TargetIDBG", StringComparison.OrdinalIgnoreCase) ||
+                                 box.SectionKey.Equals("G_TargetBg", StringComparison.OrdinalIgnoreCase)));
+
+            Color? borderFillColor = borderDef != null ? ResolveSchemeColor(borderDef.ColorRaw) : null;
+            bool hasBorderFill = _mockInGame && !isFullScreenContainer && box.PaintBorder && borderFillColor.HasValue;
+            bool hasOpaquePanelFill = hasExplicitPanelFill && baseColor.A > 0;
+
+            Color effectiveFillColor = hasOpaquePanelFill
+                ? baseColor
+                : (hasBorderFill ? borderFillColor!.Value : baseColor);
 
             byte fillAlpha;
             if (isFullScreenContainer)
-                fillAlpha = (byte)6;
+                fillAlpha = (byte)(_pureInGamePreview ? 0 : 6);
             else if (!box.Visible)
-                fillAlpha = (byte)18;
-            else if (_mockInGame && hasExplicitPanelFill)
-                fillAlpha = (byte)Math.Clamp((int)Math.Round(baseColor.A * animAlphaFactor), 0, 240);
+                fillAlpha = (byte)(_pureInGamePreview ? 0 : 18);
+            else if (_mockInGame && (hasExplicitPanelFill || hasBorderFill))
+                fillAlpha = (byte)Math.Clamp((int)Math.Round(effectiveFillColor.A * animAlphaFactor), 0, 245);
             else if (_mockInGame)
-                fillAlpha = (byte)Math.Clamp((int)Math.Round(24 * animAlphaFactor), 0, 60);
+                fillAlpha = (byte)Math.Clamp((int)Math.Round((_pureInGamePreview ? 0 : 24) * animAlphaFactor), 0, 60);
             else
-                fillAlpha = (byte)Math.Clamp((int)(baseColor.A * 0.25 * animAlphaFactor), 25, 110);
+                fillAlpha = (byte)Math.Clamp((int)(effectiveFillColor.A * 0.25 * animAlphaFactor), 25, 110);
 
-            var fill = new SolidColorBrush(Color.FromArgb(fillAlpha, baseColor.R, baseColor.G, baseColor.B));
+            var fill = fillAlpha > 0
+                ? new SolidColorBrush(Color.FromArgb(fillAlpha, effectiveFillColor.R, effectiveFillColor.G, effectiveFillColor.B))
+                : null;
 
-            bool hasOverlapWarn = _warningKeys.Contains(box.SectionKey);
-            byte strokeAlpha = _mockInGame && !isSelected && !isHovered && !hasOverlapWarn
-                ? (byte)55
-                : (byte)(isFullScreenContainer ? 90 : 200);
-            Brush strokeBrush = isSelected ? yellow :
-                hasOverlapWarn ? (TryFindResource("DuoOrangeBrush") as Brush ?? Brushes.DarkOrange) :
-                isHovered ? blue :
-                box.IsInheritedFromBase ? purple :
-                box.Visible ? new SolidColorBrush(Color.FromArgb(strokeAlpha, baseColor.R, baseColor.G, baseColor.B)) : textMuted;
-
-            var pen = new Pen(strokeBrush, isSelected ? 2.4 : hasOverlapWarn ? 2.0 : isFullScreenContainer ? 0.9 : _mockInGame ? 0.65 : 1.2);
-            if (!box.Visible || isFullScreenContainer) pen.DashStyle = DashStyles.Dot;
-
-            dc.DrawRoundedRectangle(fill, pen, rect, 3, 3);
-
-            // Render team-aware VTF thumbnail when available
-            var preferredImg = _teamPreview == HudTeamPreview.Red
-                ? (box.TeamBgRed ?? box.ImagePath)
-                : (box.TeamBgBlue ?? box.ImagePath);
-            if (!string.IsNullOrWhiteSpace(preferredImg))
+            double cornerRadius = 3;
+            if (borderDef != null && borderDef.BackgroundType == "2")
             {
-                var vtfBmp = ResolveVtfBitmap(preferredImg);
-                if (vtfBmp != null)
+                int srcC = Math.Max(borderDef.SrcCornerHeight, borderDef.SrcCornerWidth);
+                cornerRadius = Math.Clamp(Math.Max(4, srcC) * _scale * 0.45, 3, Math.Min(rect.Width, rect.Height) * 0.45);
+            }
+            else if (box.SrcCornerHeight > 0 || box.SrcCornerWidth > 0)
+            {
+                int srcC = Math.Max(box.SrcCornerHeight, box.SrcCornerWidth);
+                cornerRadius = Math.Clamp(srcC * _scale * 0.45, 2, Math.Min(rect.Width, rect.Height) * 0.45);
+            }
+
+            bool hasOverlapWarn = !_pureInGamePreview && _warningKeys.Contains(box.SectionKey);
+            Color? borderLineCol = borderDef != null ? ResolveSchemeColor(borderDef.LineColorRaw) : null;
+            bool drawRealBorderStroke = _mockInGame && !isFullScreenContainer && box.PaintBorder && borderLineCol.HasValue;
+
+            Pen? pen;
+            if (isSelected)
+                pen = new Pen(yellow, 2.4);
+            else if (hasOverlapWarn)
+                pen = new Pen(TryFindResource("DuoOrangeBrush") as Brush ?? Brushes.DarkOrange, 2.0);
+            else if (isHovered)
+                pen = new Pen(blue, 2.0);
+            else if (drawRealBorderStroke)
+            {
+                var lc = borderLineCol!.Value;
+                byte a = (byte)Math.Clamp((int)Math.Round(lc.A * animAlphaFactor), 0, 255);
+                double thick = Math.Clamp(Math.Max(1, borderDef!.LineThickness) * Math.Max(0.75, _scale * 0.65), 1.0, 2.5);
+                pen = new Pen(new SolidColorBrush(Color.FromArgb(a, lc.R, lc.G, lc.B)), thick);
+            }
+            else if (_pureInGamePreview && _mockInGame)
+            {
+                pen = null;
+            }
+            else
+            {
+                byte strokeAlpha = _mockInGame ? (byte)55 : (byte)(isFullScreenContainer ? 90 : 200);
+                Brush strokeBrush = box.IsInheritedFromBase ? purple :
+                    box.Visible ? new SolidColorBrush(Color.FromArgb(strokeAlpha, baseColor.R, baseColor.G, baseColor.B)) : textMuted;
+                pen = new Pen(strokeBrush, isFullScreenContainer ? 0.9 : _mockInGame ? 0.65 : 1.2);
+                if (!box.Visible || isFullScreenContainer) pen.DashStyle = DashStyles.Dot;
+            }
+
+            if (fill != null || pen != null)
+                dc.DrawRoundedRectangle(fill, pen, rect, cornerRadius, cornerRadius);
+
+            // Render scalable border image (from clientscheme_borders.res) when specified
+            if (borderDef != null && !string.IsNullOrWhiteSpace(borderDef.ImagePath) && _mockInGame && box.PaintBorder)
+            {
+                var borderBmp = ResolveVtfBitmap(borderDef.ImagePath, borderFillColor);
+                if (borderBmp != null)
                 {
                     if (animAlphaFactor < 0.99) dc.PushOpacity(animAlphaFactor);
-                    dc.DrawImage(vtfBmp, rect);
+                    dc.DrawImage(borderBmp, rect);
                     if (animAlphaFactor < 0.99) dc.Pop();
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(box.PinToSibling) && flatLookup.TryGetValue(box.PinToSibling, out var sib))
+            // Render ContinuousProgressBar fill proportional to HudMockState
+            if (_mockInGame && isProgressBar && rect.Width > 6 && rect.Height > 3)
+            {
+                double ratio = box.SectionKey.Equals("ChargeMeter", StringComparison.OrdinalIgnoreCase)
+                    ? (_mockState == HudMockState.UberReady ? 1.0 : _mockState == HudMockState.LowHealth ? 0.42 : 0.68)
+                    : (_mockState == HudMockState.UberReady ? 1.0 : _mockState == HudMockState.LowHealth ? 0.35 : 0.78);
+                Color progCol = ResolveSchemeColor(box.FgColorRaw) ?? Color.FromRgb(236, 230, 212);
+                byte progA = (byte)Math.Clamp((int)Math.Round(progCol.A * animAlphaFactor), 60, 255);
+                var progBrush = new SolidColorBrush(Color.FromArgb(progA, progCol.R, progCol.G, progCol.B));
+                double padP = Math.Min(1.5, rect.Height * 0.15);
+                var progRect = new Rect(
+                    rect.X + padP,
+                    rect.Y + padP,
+                    Math.Max(2, (rect.Width - padP * 2) * ratio),
+                    Math.Max(2, rect.Height - padP * 2));
+                dc.DrawRoundedRectangle(progBrush, null, progRect, Math.Max(0, cornerRadius - 1), Math.Max(0, cornerRadius - 1));
+            }
+
+            // Render team-aware VTF thumbnail when available (with optional per-pixel drawColor tint)
+            bool drewVtf = false;
+            bool hasSubImageChild = box.Children.Any(c => c.SectionKey.Equals("SubImage", StringComparison.OrdinalIgnoreCase));
+            var preferredImg = _teamPreview == HudTeamPreview.Red
+                ? (box.TeamBgRed ?? box.ImagePath)
+                : (box.TeamBgBlue ?? box.ImagePath);
+            bool skipFlatColorPanelTexture = _mockInGame &&
+                preferredImg != null &&
+                preferredImg.Contains("color_panel_", StringComparison.OrdinalIgnoreCase) &&
+                box.DrawCornerWidth == 0 && box.DrawCornerHeight == 0;
+            if (!string.IsNullOrWhiteSpace(preferredImg) && !(isImageButton && hasSubImageChild) && !skipFlatColorPanelTexture)
+            {
+                string resolvedImgPath = ApplyTeamClassImageVariant(preferredImg);
+                Color? tint = ResolveSchemeColor(box.DrawColorRaw);
+                bool centerCrop = box.SrcCornerWidth > 0 && box.SrcCornerHeight > 0 &&
+                                  box.DrawCornerWidth == 0 && box.DrawCornerHeight == 0;
+                var vtfBmp = ResolveVtfBitmap(resolvedImgPath, tint, centerCrop ? box.SrcCornerWidth : 0, centerCrop ? box.SrcCornerHeight : 0);
+                if (vtfBmp != null)
+                {
+                    drewVtf = true;
+                    Rect imgRect = isImageButton
+                        ? new Rect(
+                            rect.X + Math.Max(4, box.TextInsetX > 0 ? 4 : 6),
+                            rect.Y + Math.Max(2, (rect.Height - Math.Min(rect.Height - 4, 18 * _scale)) / 2.0),
+                            Math.Min(rect.Height - 4, 18 * _scale),
+                            Math.Min(rect.Height - 4, 18 * _scale))
+                        : rect;
+                    if (animAlphaFactor < 0.99) dc.PushOpacity(animAlphaFactor);
+                    dc.DrawImage(vtfBmp, imgRect);
+                    if (animAlphaFactor < 0.99) dc.Pop();
+                }
+            }
+
+            if (!_pureInGamePreview && !string.IsNullOrWhiteSpace(box.PinToSibling) && flatLookup.TryGetValue(box.PinToSibling, out var sib))
             {
                 var p1 = new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
                 var p2 = new Point(_viewportRect.X + (sib.X + sib.Width / 2) * _scale, _viewportRect.Y + (sib.Y + sib.Height / 2) * _scale);
@@ -466,14 +736,29 @@ public sealed class WireframeCanvas : FrameworkElement
             if (rect.Width > 18 && rect.Height > 12)
             {
                 bool skipDuplicateCompanionText = _groupShadows && HudControlGrouping.IsShadowOrBgKey(box.SectionKey);
-                if (!skipDuplicateCompanionText && _mockInGame && !isFullScreenContainer &&
-                    (box.ControlName.Contains("Label", StringComparison.OrdinalIgnoreCase) ||
-                     box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase) ||
-                     !string.IsNullOrWhiteSpace(box.LabelText)))
+                bool isSubImageOnly = _mockInGame && box.SectionKey.Equals("SubImage", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(box.LabelText);
+                bool hasMockTextContent =
+                    box.ControlName.Contains("Label", StringComparison.OrdinalIgnoreCase) ||
+                    isImageButton ||
+                    box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase) ||
+                    !string.IsNullOrWhiteSpace(box.LabelText);
+
+                if (_mockInGame && box.SectionKey.Equals("G_MenuPanel", StringComparison.OrdinalIgnoreCase))
+                {
+                    DrawMenuPanelMock(dc, rect);
+                }
+                else if (_mockInGame &&
+                         (box.SectionKey.Equals("RedPlayerList", StringComparison.OrdinalIgnoreCase) ||
+                          box.SectionKey.Equals("BluePlayerList", StringComparison.OrdinalIgnoreCase)))
+                {
+                    bool isBlue = box.SectionKey.StartsWith("Blue", StringComparison.OrdinalIgnoreCase);
+                    DrawScoreboardListMock(dc, rect, isBlue);
+                }
+                else if (!skipDuplicateCompanionText && !isProgressBar && !isSubImageOnly && _mockInGame && !isFullScreenContainer && hasMockTextContent)
                 {
                     DrawMockText(dc, box, rect, textPrimary);
                 }
-                else if (!skipDuplicateCompanionText)
+                else if (!skipDuplicateCompanionText && !(_mockInGame && (_pureInGamePreview || drewVtf)) && !isProgressBar && !isSubImageOnly)
                 {
                     string title = _friendlyLabels
                         ? HudControlGrouping.GetFriendlyName(box.SectionKey, box.FieldName)
@@ -489,7 +774,7 @@ public sealed class WireframeCanvas : FrameworkElement
                 }
             }
 
-            if (isSelected)
+            if (isSelected && !_pureInGamePreview)
             {
                 var handle = new Rect(rect.Right - 6, rect.Bottom - 6, 10, 10);
                 dc.DrawRoundedRectangle(yellow, new Pen(Brushes.Black, 1), handle, 3, 3);
@@ -621,17 +906,100 @@ public sealed class WireframeCanvas : FrameworkElement
 
         var killerFt = new FormattedText("Scout", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
             new Typeface(family, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), px, new SolidColorBrush(killerCol), dpi);
-        var iconFt = new FormattedText("  ✦  ", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            new Typeface(family, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), px, Brushes.DimGray, dpi);
         var victimFt = new FormattedText("Medic", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
             new Typeface(family, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), px, new SolidColorBrush(victimCol), dpi);
 
-        double totalW = killerFt.Width + iconFt.Width + victimFt.Width;
-        double startX = pillRect.X + Math.Max(6, (pillRect.Width - totalW) / 2.0);
-        double textY = pillRect.Y + Math.Max(1, (pillRect.Height - killerFt.Height) / 2.0);
-        dc.DrawText(killerFt, new Point(startX, textY));
-        dc.DrawText(iconFt, new Point(startX + killerFt.Width, textY));
-        dc.DrawText(victimFt, new Point(startX + killerFt.Width + iconFt.Width, textY));
+        var weaponBmp = ResolveKillfeedWeaponBitmap("d_scattergun", Color.FromRgb(42, 42, 46));
+        if (weaponBmp != null)
+        {
+            double iconH = Math.Clamp(pillRect.Height * 0.72, 10, 18);
+            double iconW = Math.Clamp(iconH * ((double)weaponBmp.PixelWidth / Math.Max(1, weaponBmp.PixelHeight)), iconH, iconH * 2.6);
+            double gap = 6;
+            double totalW = killerFt.Width + gap + iconW + gap + victimFt.Width;
+            double startX = pillRect.X + Math.Max(6, (pillRect.Width - totalW) / 2.0);
+            double textY = pillRect.Y + Math.Max(1, (pillRect.Height - killerFt.Height) / 2.0);
+            double iconY = pillRect.Y + Math.Max(1, (pillRect.Height - iconH) / 2.0);
+            dc.DrawText(killerFt, new Point(startX, textY));
+            dc.DrawImage(weaponBmp, new Rect(startX + killerFt.Width + gap, iconY, iconW, iconH));
+            dc.DrawText(victimFt, new Point(startX + killerFt.Width + gap + iconW + gap, textY));
+        }
+        else
+        {
+            var iconFt = new FormattedText("  ✦  ", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new Typeface(family, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), px, Brushes.DimGray, dpi);
+            double totalW = killerFt.Width + iconFt.Width + victimFt.Width;
+            double startX = pillRect.X + Math.Max(6, (pillRect.Width - totalW) / 2.0);
+            double textY = pillRect.Y + Math.Max(1, (pillRect.Height - killerFt.Height) / 2.0);
+            dc.DrawText(killerFt, new Point(startX, textY));
+            dc.DrawText(iconFt, new Point(startX + killerFt.Width, textY));
+            dc.DrawText(victimFt, new Point(startX + killerFt.Width + iconFt.Width, textY));
+        }
+    }
+
+    private void DrawMenuPanelMock(DrawingContext dc, Rect rect)
+    {
+        var items = new[] { ("ARTÍCULOS", true), ("TIENDA", false), ("OPCIONES", false), ("OPC. AVANZADAS", false) };
+        double btnH = Math.Clamp((rect.Height - 16) / items.Length, 14, 28);
+        double gap = 3;
+        var font = _fontLoader.ResolveFontFamily("TF2 Secondary");
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double fontPx = Math.Clamp(btnH * 0.52, 8, 13);
+
+        for (int i = 0; i < items.Length; i++)
+        {
+            double by = rect.Y + 4 + i * (btnH + gap);
+            if (by + btnH > rect.Bottom) break;
+            var r = new Rect(rect.X + 4, by, Math.Max(20, rect.Width - 8), btnH);
+            var bg = items[i].Item2 ? Color.FromArgb(235, 165, 58, 48) : Color.FromArgb(230, 224, 212, 196);
+            var fg = items[i].Item2 ? Colors.White : Color.FromRgb(42, 36, 32);
+            dc.DrawRoundedRectangle(new SolidColorBrush(bg), new Pen(new SolidColorBrush(Color.FromRgb(30, 26, 22)), 1), r, 3, 3);
+            var ft = new FormattedText(items[i].Item1, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new Typeface(font, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), fontPx, new SolidColorBrush(fg), dpi)
+            {
+                MaxLineCount = 1,
+                MaxTextWidth = Math.Max(10, r.Width - 12),
+                Trimming = TextTrimming.CharacterEllipsis
+            };
+            dc.DrawText(ft, new Point(r.X + 8, r.Y + Math.Max(1, (r.Height - ft.Height) / 2.0)));
+        }
+    }
+
+    private void DrawScoreboardListMock(DrawingContext dc, Rect rect, bool isBlue)
+    {
+        var rows = isBlue
+            ? new[] { ("Scout_BLU", "38", "19"), ("Soldier_BLU", "31", "24"), ("Demoman_BLU", "27", "31"), ("Medic_BLU", "25", "18"), ("Sniper_BLU", "14", "42") }
+            : new[] { ("Scout_RED", "42", "16"), ("Soldier_RED", "35", "22"), ("Pyro_RED", "29", "28"), ("Medic_RED", "26", "19"), ("Spy_RED", "18", "35") };
+
+        Color teamCol = isBlue ? Color.FromRgb(82, 128, 165) : Color.FromRgb(189, 58, 58);
+        if (_scheme != null && _scheme.Colors.TryGetValue(isBlue ? "G_ScoreboardBlue" : "G_ScoreboardRed", out var sc))
+            teamCol = Color.FromArgb(Math.Max((byte)95, sc.A), sc.R, sc.G, sc.B);
+
+        var font = _fontLoader.ResolveFontFamily("TF2 Secondary");
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double rowH = Math.Clamp(rect.Height / 10.0, 12, 22);
+        double fontPx = Math.Clamp(rowH * 0.56, 8, 12);
+
+        for (int i = 0; i < rows.Length; i++)
+        {
+            double ry = rect.Y + 4 + i * (rowH + 2);
+            if (ry + rowH > rect.Bottom) break;
+            var r = new Rect(rect.X + 4, ry, Math.Max(20, rect.Width - 8), rowH);
+            byte rowAlpha = (byte)(i % 2 == 0 ? 150 : 110);
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(rowAlpha, teamCol.R, teamCol.G, teamCol.B)), null, r, 2, 2);
+
+            var (name, score, ping) = rows[i];
+            var nameFt = new FormattedText(name, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new Typeface(font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), fontPx, Brushes.White, dpi)
+            {
+                MaxLineCount = 1,
+                MaxTextWidth = Math.Max(10, r.Width * 0.55),
+                Trimming = TextTrimming.CharacterEllipsis
+            };
+            var statFt = new FormattedText($"{score}   {ping}ms", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new Typeface(font, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), fontPx, new SolidColorBrush(Color.FromRgb(235, 225, 200)), dpi);
+            dc.DrawText(nameFt, new Point(r.X + 8, r.Y + Math.Max(0, (r.Height - nameFt.Height) / 2.0)));
+            dc.DrawText(statFt, new Point(Math.Max(r.X + 8, r.Right - statFt.Width - 8), r.Y + Math.Max(0, (r.Height - statFt.Height) / 2.0)));
+        }
     }
 
     private string? ResolveStateTokenColor(SolvedControlBox box)
@@ -652,6 +1020,11 @@ public sealed class WireframeCanvas : FrameworkElement
         {
             return "G_Heal";
         }
+        if (box.ControlName.Equals("CExImageButton", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(box.DefaultFgColorRaw))
+        {
+            return box.DefaultFgColorRaw;
+        }
         return box.FgColorRaw;
     }
 
@@ -671,44 +1044,118 @@ public sealed class WireframeCanvas : FrameworkElement
         return bmp;
     }
 
-    private static BitmapSource BgraToBitmapSource(VtfImage vtf)
+    private BitmapSource? ResolveVtfBitmap(string imagePath, Color? tint = null, int cropInsetW = 0, int cropInsetH = 0)
     {
+        if (string.IsNullOrWhiteSpace(imagePath)) return null;
+        string tintKey = tint.HasValue ? $"{tint.Value.A:X2}{tint.Value.R:X2}{tint.Value.G:X2}{tint.Value.B:X2}" : string.Empty;
+        if (cropInsetW > 0 || cropInsetH > 0)
+            tintKey += $"_c{cropInsetW}x{cropInsetH}";
+        var cacheKey = (imagePath, tintKey);
+        if (_vtfCache.TryGetValue(cacheKey, out var cached)) return cached;
+
+        var norm = imagePath.Replace('\\', '/').TrimStart('/');
+        while (norm.StartsWith("../", StringComparison.Ordinal) || norm.StartsWith("./", StringComparison.Ordinal))
+            norm = norm.StartsWith("../", StringComparison.Ordinal) ? norm[3..] : norm[2..];
+        if (!norm.EndsWith(".vtf", StringComparison.OrdinalIgnoreCase)) norm += ".vtf";
+
+        VtfImage? decoded = null;
+        if (!string.IsNullOrEmpty(_projectRoot))
+        {
+            var candidate1 = Path.Combine(_projectRoot, "materials", "vgui", norm.Replace('/', Path.DirectorySeparatorChar));
+            var candidate2 = Path.Combine(_projectRoot, "materials", norm.Replace('/', Path.DirectorySeparatorChar));
+            var target = File.Exists(candidate1) ? candidate1 : File.Exists(candidate2) ? candidate2 : null;
+            if (target != null)
+                decoded = VtfDecoder.DecodeFile(target);
+        }
+
+        decoded ??= VpkArchiveReader.TryLoadTf2VtfSprite(_tf2Directory, imagePath);
+        if (decoded != null && cropInsetW > 0 && cropInsetH > 0 &&
+            decoded.Width > cropInsetW * 2 + 2 && decoded.Height > cropInsetH * 2 + 2)
+        {
+            int cw = decoded.Width - cropInsetW * 2;
+            int ch = decoded.Height - cropInsetH * 2;
+            var cropped = new byte[cw * ch * 4];
+            int srcStride = decoded.Width * 4;
+            int dstStride = cw * 4;
+            for (int r = 0; r < ch; r++)
+                Buffer.BlockCopy(decoded.Bgra32Pixels, (cropInsetH + r) * srcStride + cropInsetW * 4, cropped, r * dstStride, dstStride);
+            decoded = new VtfImage(cw, ch, decoded.Format, cropped);
+        }
+
+        BitmapSource? bmp = null;
+        if (decoded != null)
+            bmp = BgraToBitmapSource(decoded, tint);
+
+        _vtfCache[cacheKey] = bmp;
+        return bmp;
+    }
+
+    private BitmapSource? ResolveKillfeedWeaponBitmap(string iconName, Color? tint = null)
+    {
+        string tintKey = tint.HasValue ? $"{tint.Value.A:X2}{tint.Value.R:X2}{tint.Value.G:X2}{tint.Value.B:X2}" : string.Empty;
+        var cacheKey = ("__kf__" + iconName, tintKey);
+        if (_vtfCache.TryGetValue(cacheKey, out var cached)) return cached;
+
+        var decoded = VpkArchiveReader.TryLoadTf2KillfeedIcon(_tf2Directory, iconName);
+        BitmapSource? bmp = decoded != null ? BgraToBitmapSource(decoded, tint) : null;
+        _vtfCache[cacheKey] = bmp;
+        return bmp;
+    }
+
+    private static BitmapSource BgraToBitmapSource(VtfImage vtf, Color? tint = null)
+    {
+        byte[] pixels = vtf.Bgra32Pixels;
+        if (tint.HasValue && (tint.Value.R != 255 || tint.Value.G != 255 || tint.Value.B != 255 || tint.Value.A != 255))
+        {
+            var t = tint.Value;
+            var tinted = new byte[pixels.Length];
+            for (int i = 0; i + 3 < pixels.Length; i += 4)
+            {
+                tinted[i] = (byte)(pixels[i] * t.B / 255);
+                tinted[i + 1] = (byte)(pixels[i + 1] * t.G / 255);
+                tinted[i + 2] = (byte)(pixels[i + 2] * t.R / 255);
+                tinted[i + 3] = (byte)(pixels[i + 3] * t.A / 255);
+            }
+            pixels = tinted;
+        }
+
         var wb = new WriteableBitmap(vtf.Width, vtf.Height, 96, 96, PixelFormats.Bgra32, null);
-        wb.WritePixels(new Int32Rect(0, 0, vtf.Width, vtf.Height), vtf.Bgra32Pixels, vtf.Width * 4, 0);
+        wb.WritePixels(new Int32Rect(0, 0, vtf.Width, vtf.Height), pixels, vtf.Width * 4, 0);
         wb.Freeze();
         return wb;
     }
 
-    private BitmapSource? ResolveVtfBitmap(string imagePath)
+    private Color? ResolveSchemeColor(string? raw)
     {
-        if (string.IsNullOrEmpty(_projectRoot)) return null;
-        if (_vtfCache.TryGetValue(imagePath, out var cached)) return cached;
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+        if (SchemeIndexer.TryParseRgba(raw, out byte r, out byte g, out byte b, out byte a))
+            return Color.FromArgb(a, r, g, b);
+        if (_scheme != null && _scheme.Colors.TryGetValue(raw.Trim(), out var def))
+            return Color.FromArgb(def.A, def.R, def.G, def.B);
+        return null;
+    }
 
-        var norm = imagePath.Replace('\\', '/').TrimStart('/');
-        while (norm.StartsWith("../", StringComparison.Ordinal))
-            norm = norm[3..];
-        if (!norm.EndsWith(".vtf", StringComparison.OrdinalIgnoreCase)) norm += ".vtf";
+    private string ApplyTeamClassImageVariant(string path)
+    {
+        if (!_mockInGame || !path.Contains("class_", StringComparison.OrdinalIgnoreCase))
+            return path;
 
-        var candidate1 = Path.Combine(_projectRoot, "materials", "vgui", norm.Replace('/', Path.DirectorySeparatorChar));
-        var candidate2 = Path.Combine(_projectRoot, "materials", norm.Replace('/', Path.DirectorySeparatorChar));
-        var target = File.Exists(candidate1) ? candidate1 : File.Exists(candidate2) ? candidate2 : null;
-
-        BitmapSource? bmp = target != null ? CrosshairPickerControl.DecodeToBitmap(target) : null;
-        if (bmp == null && !string.IsNullOrWhiteSpace(_tf2Directory))
+        if (_teamPreview == HudTeamPreview.Blue)
         {
-            var vpkDir = Path.Combine(VpkArchiveReader.ResolveTf2Dir(_tf2Directory), "tf2_textures_dir.vpk");
-            if (File.Exists(vpkDir))
-            {
-                var raw = VpkArchiveReader.ExtractEntryBytes(vpkDir, $"materials/vgui/{norm}")
-                          ?? VpkArchiveReader.ExtractEntryBytes(vpkDir, $"materials/{norm}");
-                var decoded = raw != null ? VtfDecoder.Decode(raw) : null;
-                if (decoded != null)
-                    bmp = BgraToBitmapSource(decoded);
-            }
+            return path.Replace("class_scoutred", "class_scoutblue", StringComparison.OrdinalIgnoreCase)
+                       .Replace("class_medicred", "class_medicblue", StringComparison.OrdinalIgnoreCase)
+                       .Replace("class_soldierred", "class_soldierblue", StringComparison.OrdinalIgnoreCase)
+                       .Replace("class_pyrored", "class_pyroblue", StringComparison.OrdinalIgnoreCase)
+                       .Replace("class_demored", "class_demoblue", StringComparison.OrdinalIgnoreCase)
+                       .Replace("class_heavyred", "class_heavyblue", StringComparison.OrdinalIgnoreCase)
+                       .Replace("class_engineerred", "class_engineerblue", StringComparison.OrdinalIgnoreCase)
+                       .Replace("class_sniperred", "class_sniperblue", StringComparison.OrdinalIgnoreCase)
+                       .Replace("class_spyred", "class_spyblue", StringComparison.OrdinalIgnoreCase);
         }
 
-        _vtfCache[imagePath] = bmp;
-        return bmp;
+        return path.Replace("class_scoutblue", "class_scoutred", StringComparison.OrdinalIgnoreCase)
+                   .Replace("class_medicblue", "class_medicred", StringComparison.OrdinalIgnoreCase);
     }
 
     private Color ResolvePreviewColor(SolvedControlBox box, Brush fallbackBrush)
@@ -740,10 +1187,100 @@ public sealed class WireframeCanvas : FrameworkElement
         return fallbackBrush is SolidColorBrush sc ? sc.Color : Color.FromRgb(28, 176, 246);
     }
 
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        double factor = e.Delta > 0 ? 1.12 : 1.0 / 1.12;
+        double oldZoom = _zoomFactor;
+        double newZoom = Math.Clamp(oldZoom * factor, 0.5, 4.0);
+        if (Math.Abs(newZoom - oldZoom) < 0.001) return;
+
+        var cursor = e.GetPosition(this);
+        double ratio = newZoom / oldZoom;
+        double cx = ActualWidth / 2.0;
+        double cy = ActualHeight / 2.0;
+        _panOffset = new Point(
+            cursor.X - cx - (cursor.X - cx - _panOffset.X) * ratio,
+            cursor.Y - cy - (cursor.Y - cy - _panOffset.Y) * ratio);
+        _zoomFactor = newZoom;
+        ZoomChanged?.Invoke(this, _zoomFactor);
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.ChangedButton == MouseButton.Middle)
+        {
+            _dragMode = DragMode.Pan;
+            _dragStartMouse = e.GetPosition(this);
+            _panStartOffset = _panOffset;
+            Cursor = Cursors.ScrollAll;
+            CaptureMouse();
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnMouseUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.ChangedButton == MouseButton.Middle && _dragMode == DragMode.Pan)
+        {
+            _dragMode = DragMode.None;
+            Cursor = Cursors.Arrow;
+            ReleaseMouseCapture();
+            e.Handled = true;
+        }
+    }
+
+    public void SelectVirtualMarquee(Rect virtualRect)
+    {
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        _selectedKeys.Clear();
+        var selectedBoxes = new List<SolvedControlBox>();
+        foreach (var b in _boxes)
+        {
+            bool isOffscreen = b.X < -500 || b.Y < -500 || b.X > 2000 || b.Y > 1500;
+            if (!_showHidden && (!b.Visible || b.Alpha == 0 || isOffscreen)) continue;
+            if (b.Width >= vw * 0.92 && b.Height >= 440) continue;
+            var bRect = new Rect(b.X, b.Y, Math.Max(4, b.Width), Math.Max(4, b.Height));
+            if (virtualRect.IntersectsWith(bRect))
+            {
+                _selectedKeys.Add(b.SectionKey);
+                selectedBoxes.Add(b);
+            }
+        }
+        _selectedKey = _selectedKeys.FirstOrDefault();
+        BoxSelected?.Invoke(this, selectedBoxes.FirstOrDefault());
+        MultiSelectionChanged?.Invoke(this, selectedBoxes);
+        InvalidateVisual();
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
         var pt = e.GetPosition(this);
+
+        if (_dragMode == DragMode.Pan)
+        {
+            _panOffset = new Point(_panStartOffset.X + (pt.X - _dragStartMouse.X), _panStartOffset.Y + (pt.Y - _dragStartMouse.Y));
+            InvalidateVisual();
+            return;
+        }
+
+        if (_dragMode == DragMode.MarqueeSelect)
+        {
+            _marqueeRect = new Rect(
+                Math.Min(_dragStartMouse.X, pt.X),
+                Math.Min(_dragStartMouse.Y, pt.Y),
+                Math.Abs(pt.X - _dragStartMouse.X),
+                Math.Abs(pt.Y - _dragStartMouse.Y));
+            if (_marqueeRect.Width >= 4 || _marqueeRect.Height >= 4)
+                UpdateMarqueeSelectedKeys(_marqueeRect);
+            InvalidateVisual();
+            return;
+        }
 
         if (_dragMode != DragMode.None && _dragBox != null && _scale > 0)
         {
@@ -782,40 +1319,193 @@ public sealed class WireframeCanvas : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         Focus();
         var pt = e.GetPosition(this);
-        var hit = HitTestBox(pt, out bool onResizeHandle);
-        _selectedKey = hit?.SectionKey;
-        BoxSelected?.Invoke(this, hit);
-
-        if (hit != null)
+        if (Keyboard.IsKeyDown(Key.Space))
         {
-            _dragBox = hit;
+            _dragMode = DragMode.Pan;
             _dragStartMouse = pt;
-            _dragOrigX = hit.X;
-            _dragOrigY = hit.Y;
-            _dragOrigW = hit.Width;
-            _dragOrigH = hit.Height;
-            _dragMode = onResizeHandle ? DragMode.Resize : DragMode.Move;
+            _panStartOffset = _panOffset;
+            Cursor = Cursors.ScrollAll;
+            CaptureMouse();
+            return;
+        }
 
-            _dragGroupSiblings.Clear();
-            if (_groupShadows && _dragMode == DragMode.Move)
+        var hit = HitTestBox(pt, out bool onResizeHandle);
+        bool shiftHeld = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        bool hitIsFullScreenContainer = hit != null && hit.Width >= vw * 0.92 && hit.Height >= 440;
+
+        if (hit != null && !hitIsFullScreenContainer && shiftHeld)
+        {
+            if (!_selectedKeys.Add(hit.SectionKey))
+                _selectedKeys.Remove(hit.SectionKey);
+            _selectedKey = _selectedKeys.LastOrDefault();
+            var multiList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+            BoxSelected?.Invoke(this, multiList.LastOrDefault());
+            MultiSelectionChanged?.Invoke(this, multiList);
+            InvalidateVisual();
+            return;
+        }
+
+        // Empty canvas OR full-screen container -> start Blue Marquee Box Selection
+        if (hit == null || hitIsFullScreenContainer)
+        {
+            _dragMode = DragMode.MarqueeSelect;
+            _dragStartMouse = pt;
+            _marqueeRect = new Rect(pt.X, pt.Y, 0, 0);
+            _marqueeContainerFallback = hit;
+            _marqueePreSelected = shiftHeld
+                ? new HashSet<string>(_selectedKeys, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!shiftHeld)
             {
-                foreach (var other in _boxes)
+                _selectedKeys.Clear();
+                _selectedKey = null;
+            }
+            CaptureMouse();
+            InvalidateVisual();
+            return;
+        }
+
+        // Clicking an element already in a multi-selection preserves all selected items so user can drag them together
+        bool clickingInsideExistingMulti = _selectedKeys.Count > 1 && _selectedKeys.Contains(hit.SectionKey) && !onResizeHandle;
+        if (!clickingInsideExistingMulti)
+        {
+            _selectedKeys.Clear();
+            _selectedKeys.Add(hit.SectionKey);
+        }
+
+        _selectedKey = hit.SectionKey;
+        var currentSelectedBoxes = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+        BoxSelected?.Invoke(this, hit);
+        MultiSelectionChanged?.Invoke(this, currentSelectedBoxes);
+
+        _dragBox = hit;
+        _dragStartMouse = pt;
+        _dragOrigX = hit.X;
+        _dragOrigY = hit.Y;
+        _dragOrigW = hit.Width;
+        _dragOrigH = hit.Height;
+        _dragMode = onResizeHandle ? DragMode.Resize : DragMode.Move;
+
+        BuildDragSiblings(hit);
+        CaptureMouse();
+        InvalidateVisual();
+    }
+
+    private void BuildDragSiblings(SolvedControlBox anchor)
+    {
+        _dragGroupSiblings.Clear();
+        if (_dragMode != DragMode.Move) return;
+
+        var added = new HashSet<(string Key, string File)>();
+        added.Add((anchor.SectionKey.ToLowerInvariant(), (anchor.SourceFilePath ?? string.Empty).ToLowerInvariant()));
+
+        void TryAdd(SolvedControlBox b)
+        {
+            var id = (b.SectionKey.ToLowerInvariant(), (b.SourceFilePath ?? string.Empty).ToLowerInvariant());
+            if (added.Add(id))
+                _dragGroupSiblings.Add((b.SectionKey, b.SourceFilePath, b.X, b.Y));
+        }
+
+        if (_selectedKeys.Count > 1)
+        {
+            foreach (var multiKey in _selectedKeys)
+            {
+                var multiBox = _boxes.FirstOrDefault(b => string.Equals(b.SectionKey, multiKey, StringComparison.OrdinalIgnoreCase));
+                if (multiBox == null) continue;
+                TryAdd(multiBox);
+                if (_groupShadows)
                 {
-                    if (string.Equals(other.SectionKey, hit.SectionKey, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (!string.Equals(other.SourceFilePath ?? string.Empty, hit.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (IsSiblingLinkedInGroup(hit.SectionKey, other.SectionKey))
-                        _dragGroupSiblings.Add((other.SectionKey, other.SourceFilePath, other.X, other.Y));
+                    foreach (var other in _boxes)
+                    {
+                        if (!string.Equals(other.SourceFilePath ?? string.Empty, multiBox.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (IsSiblingLinkedInGroup(multiBox.SectionKey, other.SectionKey))
+                            TryAdd(other);
+                    }
                 }
             }
-
-            CaptureMouse();
         }
-        InvalidateVisual();
+        else if (_groupShadows)
+        {
+            foreach (var other in _boxes)
+            {
+                if (!string.Equals(other.SourceFilePath ?? string.Empty, anchor.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsSiblingLinkedInGroup(anchor.SectionKey, other.SectionKey))
+                    TryAdd(other);
+            }
+        }
+    }
+
+    private void UpdateMarqueeSelectedKeys(Rect screenMarquee)
+    {
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        _selectedKeys.Clear();
+        foreach (var k in _marqueePreSelected)
+            _selectedKeys.Add(k);
+
+        foreach (var b in _boxes)
+        {
+            bool isOffscreen = b.X < -500 || b.Y < -500 || b.X > 2000 || b.Y > 1500;
+            if (!_showHidden && (!b.Visible || b.Alpha == 0 || isOffscreen)) continue;
+            if (b.Width >= vw * 0.92 && b.Height >= 440) continue;
+
+            var bScreenRect = new Rect(
+                _viewportRect.X + b.X * _scale,
+                _viewportRect.Y + b.Y * _scale,
+                Math.Max(4, b.Width * _scale),
+                Math.Max(4, b.Height * _scale));
+            if (screenMarquee.IntersectsWith(bScreenRect))
+                _selectedKeys.Add(b.SectionKey);
+        }
+
+        _selectedKey = _selectedKeys.FirstOrDefault();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_dragMode == DragMode.Pan)
+        {
+            _dragMode = DragMode.None;
+            Cursor = Cursors.Arrow;
+            ReleaseMouseCapture();
+            return;
+        }
+
+        if (_dragMode == DragMode.MarqueeSelect)
+        {
+            _dragMode = DragMode.None;
+            if (_marqueeRect.Width < 4 && _marqueeRect.Height < 4)
+            {
+                _selectedKeys.Clear();
+                if (_marqueeContainerFallback != null)
+                {
+                    _selectedKey = _marqueeContainerFallback.SectionKey;
+                    _selectedKeys.Add(_marqueeContainerFallback.SectionKey);
+                    BoxSelected?.Invoke(this, _marqueeContainerFallback);
+                    MultiSelectionChanged?.Invoke(this, [_marqueeContainerFallback]);
+                }
+                else
+                {
+                    _selectedKey = null;
+                    BoxSelected?.Invoke(this, null);
+                    MultiSelectionChanged?.Invoke(this, []);
+                }
+            }
+            else
+            {
+                UpdateMarqueeSelectedKeys(_marqueeRect);
+                var selectedList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+                BoxSelected?.Invoke(this, selectedList.FirstOrDefault());
+                MultiSelectionChanged?.Invoke(this, selectedList);
+            }
+            _marqueeRect = Rect.Empty;
+            _marqueeContainerFallback = null;
+            ReleaseMouseCapture();
+            InvalidateVisual();
+            return;
+        }
+
         if (_dragMode != DragMode.None && _dragBox != null)
         {
             var pt = e.GetPosition(this);
@@ -835,7 +1525,16 @@ public sealed class WireframeCanvas : FrameworkElement
                 }
                 double nw = _dragMode == DragMode.Resize ? Math.Max(4, _dragOrigW + dx) : _dragOrigW;
                 double nh = _dragMode == DragMode.Resize ? Math.Max(4, _dragOrigH + dy) : _dragOrigH;
-                BoxGeometryCommitted?.Invoke(this, (_dragBox, nx, ny, nw, nh));
+
+                if (_dragMode == DragMode.Move && _selectedKeys.Count > 1)
+                {
+                    var movedList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+                    MultiBoxesMoved?.Invoke(this, (movedList, nx - _dragOrigX, ny - _dragOrigY));
+                }
+                else
+                {
+                    BoxGeometryCommitted?.Invoke(this, (_dragBox, nx, ny, nw, nh));
+                }
             }
         }
         _dragMode = DragMode.None;
@@ -848,10 +1547,7 @@ public sealed class WireframeCanvas : FrameworkElement
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (string.IsNullOrEmpty(_selectedKey)) return;
-
-        var box = _boxes.FirstOrDefault(b => string.Equals(b.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase));
-        if (box == null) return;
+        if (_selectedKeys.Count == 0 && string.IsNullOrEmpty(_selectedKey)) return;
 
         double step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10.0 : 1.0;
         double dx = 0, dy = 0;
@@ -864,6 +1560,22 @@ public sealed class WireframeCanvas : FrameworkElement
             case Key.Down: dy = step; break;
             default: return;
         }
+
+        if (_selectedKeys.Count > 1)
+        {
+            var movedList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+            if (movedList.Count > 0)
+            {
+                foreach (var b in movedList)
+                    UpdateTempPositionOnly(b.SectionKey, b.X + dx, b.Y + dy, b.SourceFilePath);
+                MultiBoxesMoved?.Invoke(this, (movedList, dx, dy));
+                e.Handled = true;
+                return;
+            }
+        }
+
+        var box = _boxes.FirstOrDefault(b => string.Equals(b.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase));
+        if (box == null) return;
 
         double nx = box.X + dx;
         double ny = box.Y + dy;
@@ -921,6 +1633,7 @@ public sealed class WireframeCanvas : FrameworkElement
         foreach (var sib in _boxes)
         {
             if (string.Equals(sib.SectionKey, selfKey, StringComparison.OrdinalIgnoreCase) || !sib.Visible) continue;
+            if (_selectedKeys.Contains(sib.SectionKey)) continue;
             if (sib.Width >= vw * 0.9 && sib.Height >= 440) continue;
 
             CheckX(sib.X, sib.X);

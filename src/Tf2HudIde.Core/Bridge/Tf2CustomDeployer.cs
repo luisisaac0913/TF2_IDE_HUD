@@ -53,7 +53,11 @@ public static class Tf2CustomDeployer
                     : $"Existe carpeta física en tf/custom/{hudFolderName}");
     }
 
-    public static (bool Success, string Message) CreateJunction(string tf2CustomDir, string hudFolderName, string activeProjectPath)
+    public static (bool Success, string Message) CreateJunction(
+        string tf2CustomDir,
+        string hudFolderName,
+        string activeProjectPath,
+        bool replaceExistingFolder = false)
     {
         if (string.IsNullOrWhiteSpace(activeProjectPath) || !Directory.Exists(activeProjectPath))
             return (false, "Abre o crea primero un proyecto HUD válido.");
@@ -71,9 +75,13 @@ public static class Tf2CustomDeployer
                     return (true, $"El junction ya apunta a '{activeProjectPath}'.");
                 Directory.Delete(linkPath);
             }
+            else if (replaceExistingFolder)
+            {
+                Directory.Delete(linkPath, recursive: true);
+            }
             else
             {
-                return (false, $"Ya existe una carpeta real en '{linkPath}'. Muévela o usa otro nombre para no sobrescribir.");
+                return (false, $"Ya existe una carpeta física en '{linkPath}'.");
             }
         }
 
@@ -123,5 +131,63 @@ public static class Tf2CustomDeployer
             File.Copy(file, dest, overwrite: true);
         }
         return (true, $"Copia de trabajo creada desde ToonHUD base en '{destinationRoot}'.");
+    }
+
+    /// <summary>
+    /// If the user already has a physical (non-junction) copy of the active HUD inside tf/custom,
+    /// incrementally mirrors changed HUD/material/sound files so TF2 sees every IDE edit immediately.
+    /// </summary>
+    public static int SyncIfPhysicalCopyExists(string tf2CustomDir, string hudFolderName, string activeProjectPath)
+    {
+        if (string.IsNullOrWhiteSpace(tf2CustomDir) ||
+            string.IsNullOrWhiteSpace(hudFolderName) ||
+            string.IsNullOrWhiteSpace(activeProjectPath) ||
+            !Directory.Exists(tf2CustomDir) ||
+            !Directory.Exists(activeProjectPath))
+        {
+            return 0;
+        }
+
+        var customPath = Path.Combine(tf2CustomDir, hudFolderName);
+        if (!Directory.Exists(customPath))
+            return 0;
+
+        var customInfo = new DirectoryInfo(customPath);
+        if (customInfo.LinkTarget != null)
+            return 0; // Already linked live via Junction
+
+        int synced = 0;
+        foreach (var srcFile in Directory.EnumerateFiles(activeProjectPath, "*.*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(activeProjectPath, srcFile);
+            if (rel.StartsWith(".git", StringComparison.OrdinalIgnoreCase) ||
+                rel.StartsWith(".vs", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var dstFile = Path.Combine(customPath, rel);
+            var srcInfo = new FileInfo(srcFile);
+            var dstInfo = new FileInfo(dstFile);
+            if (dstInfo.Exists &&
+                dstInfo.Length == srcInfo.Length &&
+                dstInfo.LastWriteTimeUtc >= srcInfo.LastWriteTimeUtc.AddSeconds(-1))
+            {
+                continue;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
+                File.Copy(srcFile, dstFile, overwrite: true);
+                synced++;
+            }
+            catch (IOException)
+            {
+                // Skip files currently memory-mapped/locked by running TF2 (e.g. .ttf fonts) so .res/.vmt still sync
+            }
+        }
+
+        return synced;
     }
 }

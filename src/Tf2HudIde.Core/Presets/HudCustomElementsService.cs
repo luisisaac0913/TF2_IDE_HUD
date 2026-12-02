@@ -107,6 +107,70 @@ public static class HudCustomElementsService
         return true;
     }
 
+    public static bool UpdateLabelStyle(string resFilePath, string sectionKey, string? textAlignment, string? fontName)
+    {
+        if (!File.Exists(resFilePath) || !IsCustomElementKey(sectionKey)) return false;
+        var doc = VdfParser.ParseFile(resFilePath);
+        var sec = doc.PrimarySection?.FindSectionRecursive(sectionKey);
+        if (sec == null) return false;
+
+        if (!string.IsNullOrWhiteSpace(textAlignment))
+            sec.SetOrAddProperty("textAlignment", textAlignment.Trim(), defaultIndent: "\t\t");
+        if (!string.IsNullOrWhiteSpace(fontName))
+            sec.SetOrAddProperty("font", fontName.Trim(), defaultIndent: "\t\t");
+
+        File.WriteAllText(resFilePath, doc.ToText());
+        return true;
+    }
+
+    public static (bool Success, string CreatedKey, string Message) DuplicateCustomElement(string resFilePath, string sourceKey)
+    {
+        if (!File.Exists(resFilePath) || !IsCustomElementKey(sourceKey))
+            return (false, string.Empty, "Solo se pueden duplicar elementos personalizados agregados.");
+
+        var doc = VdfParser.ParseFile(resFilePath);
+        var root = doc.PrimarySection;
+        var src = root?.FindSectionRecursive(sourceKey);
+        if (root == null || src == null)
+            return (false, string.Empty, "No se encontró el elemento origen para duplicar.");
+
+        string prefix = sourceKey.Split('_')[0];
+        int idx = 1;
+        string nextKey;
+        do
+        {
+            nextKey = $"{prefix}_{idx++}";
+        } while (root.FindSectionRecursive(nextKey) != null);
+
+        var clone = new VdfSectionNode
+        {
+            Parent = root,
+            LeadingTrivia = "\r\n\r\n\t",
+            Key = nextKey,
+            KeyRaw = $"\"{nextKey}\"",
+            BeforeOpenBraceTrivia = "\r\n\t",
+            ClosingLeadingTrivia = "\r\n\t",
+            HasClosingBrace = true
+        };
+
+        foreach (var prop in src.Children.OfType<VdfPropertyNode>())
+        {
+            var val = prop.Value;
+            if (prop.Key.Equals("fieldName", StringComparison.OrdinalIgnoreCase))
+                val = nextKey;
+            else if (prop.Key.Equals("xpos", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, out int x))
+                val = (x + 14).ToString(CultureInfo.InvariantCulture);
+            else if (prop.Key.Equals("ypos", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, out int y))
+                val = (y + 14).ToString(CultureInfo.InvariantCulture);
+
+            clone.SetOrAddProperty(prop.Key, val, prop.Condition, defaultIndent: "\t\t");
+        }
+
+        root.Children.Add(clone);
+        File.WriteAllText(resFilePath, doc.ToText());
+        return (true, nextKey, $"Duplicado como '{nextKey}'");
+    }
+
     public static bool RemoveElement(string resFilePath, string sectionKey)
     {
         if (!File.Exists(resFilePath) || !IsCustomElementKey(sectionKey)) return false;

@@ -19,17 +19,17 @@
         <!-- FULL IDE WORKSPACE (Opens directly like Visual Studio IDE) -->
         <Grid x:Name="IdeShellGrid" Visibility="Visible">
             <Grid.RowDefinitions>
-                <RowDefinition Height="58"/>
+                <RowDefinition Height="44"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition x:Name="BottomRow" Height="170"/>
             </Grid.RowDefinitions>
 
-        <!-- TOP BAR (VS Code Command Bar + Duolingo Vector Controls) -->
+        <!-- TOP BAR (VS Code Top Menu Bar + Minimal Quick Command Bar) -->
         <Border Grid.Row="0"
                 Background="{DynamicResource BgSurfaceBrush}"
                 BorderBrush="{DynamicResource BorderBrushMain}"
-                BorderThickness="0,0,0,2"
-                Padding="12,8">
+                BorderThickness="0,0,0,1.5"
+                Padding="10,4">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -37,119 +37,120 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- Brand + Home + Active Project + Mode -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="9,5" Margin="0,0,8,0"
-                            Click="GoHome_Click" ToolTip="Abrir Launcher / Proyectos y Actualizaciones GitHub">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconHome}" Width="14" Height="14" Stretch="Uniform"
-                                  Fill="{DynamicResource DuoGreenBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                            <TextBlock Text="Launcher" FontWeight="Bold"/>
-                        </StackPanel>
-                    </Button>
+                <!-- Modular VS Code Menu Bar -->
+                <Menu Grid.Column="0"
+                      Style="{StaticResource VsCodeMenuStyle}"
+                      ItemContainerStyle="{StaticResource VsCodeMenuItemStyle}"
+                      VerticalAlignment="Center">
+                    <MenuItem Header="_Archivo">
+                        <MenuItem x:Name="MenuLauncherItem" Header="Nuevo HUD / Launcher..." Click="GoHome_Click"/>
+                        <MenuItem x:Name="MenuOpenProjectItem" Header="Abrir carpeta de HUD..." Click="BrowseProject_Click"/>
+                        <MenuItem x:Name="MenuCloseProjectItem" Header="Cerrar proyecto actual" Click="CloseProject_Click"/>
+                        <Separator Style="{StaticResource VsCodeMenuSeparatorStyle}"/>
+                        <MenuItem Header="Guardar cambios + Reload" InputGestureText="Ctrl+S" Click="SaveAndReload_Click"/>
+                        <Separator Style="{StaticResource VsCodeMenuSeparatorStyle}"/>
+                        <MenuItem x:Name="MenuExportZipItem" Header="Exportar paquete .ZIP..." Click="ExportZip_Click"/>
+                        <MenuItem x:Name="MenuExportVpkItem" Header="Exportar paquete .VPK..." Click="MenuExportVpk_Click"/>
+                        <MenuItem x:Name="MenuExportPngItem" Header="Exportar captura 1:1 (.PNG)..." Click="ExportCanvasPng_Click"/>
+                    </MenuItem>
+                    <MenuItem Header="_Edición">
+                        <MenuItem Header="Deshacer" InputGestureText="Ctrl+Z" Click="Undo_Click"/>
+                        <MenuItem Header="Rehacer" InputGestureText="Ctrl+Y" Click="Redo_Click"/>
+                        <Separator Style="{StaticResource VsCodeMenuSeparatorStyle}"/>
+                        <MenuItem Header="Duplicar seleccionado(s)" InputGestureText="Ctrl+D" Click="DuplicateCustomElement_Click"/>
+                        <MenuItem Header="Restaurar archivo al Base" Click="RestoreCurrentFile_Click"/>
+                    </MenuItem>
+                    <MenuItem Header="_Ver">
+                        <MenuItem Header="Alternar Básico / Avanzado" Click="MenuToggleEditorMode_Click"/>
+                        <MenuItem Header="Proporción de pantalla">
+                            <MenuItem x:Name="MenuRatio169" Header="16:9 (Widescreen)" IsCheckable="True" IsChecked="True" Click="MenuAspectRatio_Click" Tag="1.777777"/>
+                            <MenuItem x:Name="MenuRatio43" Header="4:3 (Clásico)" IsCheckable="True" Click="MenuAspectRatio_Click" Tag="1.333333"/>
+                            <MenuItem x:Name="MenuRatio1610" Header="16:10" IsCheckable="True" Click="MenuAspectRatio_Click" Tag="1.6"/>
+                            <MenuItem x:Name="MenuRatio219" Header="21:9 (Ultrawide)" IsCheckable="True" Click="MenuAspectRatio_Click" Tag="2.333333"/>
+                        </MenuItem>
+                        <Separator Style="{StaticResource VsCodeMenuSeparatorStyle}"/>
+                        <MenuItem x:Name="MenuPureInGame" Header="Vista Pura 1:1 (Sin marcos)" IsCheckable="True" Click="MenuTogglePure_Click"/>
+                        <MenuItem x:Name="MenuMockInGame" Header="Mock In-Game" IsCheckable="True" IsChecked="True" Click="MenuToggleMock_Click"/>
+                        <MenuItem x:Name="MenuMinmode" Header="Minmode (cl__hud__minmode)" IsCheckable="True" Click="MenuToggleMinmode_Click"/>
+                        <MenuItem x:Name="MenuShowHidden" Header="Mostrar elementos ocultos" IsCheckable="True" Click="MenuToggleHidden_Click"/>
+                        <MenuItem x:Name="MenuSnap" Header="Guías magnéticas (Snap)" IsCheckable="True" IsChecked="True" Click="MenuToggleSnap_Click"/>
+                        <MenuItem x:Name="MenuCenterCrosshair" Header="Mostrar Mira Centro" IsCheckable="True" Click="MenuToggleCenterCrosshair_Click"/>
+                        <Separator Style="{StaticResource VsCodeMenuSeparatorStyle}"/>
+                        <MenuItem Header="Restablecer Zoom (100%)" Click="ResetZoom_Click"/>
+                        <MenuItem x:Name="MenuThemeToggle" Header="Cambiar Tema Claro / Oscuro" Click="ThemeToggle_Click"/>
+                    </MenuItem>
+                    <MenuItem Header="_Herramientas">
+                        <MenuItem x:Name="MenuAnimSimulator" Header="Simulador de Animaciones..." Click="OpenAnimSimulator_Click"/>
+                        <MenuItem Header="Chat IA (Asistente HUD)" InputGestureText="Ctrl+Alt+B" Click="MenuToggleAiChat_Click"/>
+                        <MenuItem Header="Comparar cambios vs Base (Diff)" Click="ViewDiff_Click"/>
+                        <MenuItem x:Name="MenuBottomConsole" Header="Mostrar / ocultar Consola inferior" Click="MenuToggleBottomPanel_Click"/>
+                    </MenuItem>
+                    <MenuItem Header="_TF2">
+                        <MenuItem Header="Conectar con TF2 (-netconport)" Click="ConnectNetCon_Click"/>
+                        <MenuItem Header="Elegir carpeta local tf/..." Click="PickTf2Dir_Click"/>
+                    </MenuItem>
+                    <MenuItem Header="A_yuda">
+                        <MenuItem Header="Guías de Usuario y Tutoriales" Click="MenuOpenUserGuides_Click"/>
+                    </MenuItem>
+                </Menu>
 
-                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="10,5" Click="BrowseProject_Click"
-                            ToolTip="Abrir carpeta de HUD">
+                <!-- Centered Active HUD Pill (Clean VS Code Title Style) -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="9,4" Click="BrowseProject_Click"
+                            ToolTip="Cambiar carpeta de HUD">
                         <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconFolder}" Width="14" Height="14" Stretch="Uniform"
+                            <Path Data="{StaticResource IconFolder}" Width="13" Height="13" Stretch="Uniform"
                                   Fill="{DynamicResource DuoBlueBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock x:Name="ProjectNameLabel" Text="Sin proyecto" FontWeight="Bold"/>
+                            <TextBlock x:Name="ProjectNameLabel" Text="Sin proyecto" FontWeight="Bold" FontSize="11.5"/>
                         </StackPanel>
                     </Button>
-
                     <Button x:Name="CloseProjectBtn" Style="{StaticResource DuoSecondaryButton}" Visibility="Collapsed"
-                            Padding="8,5" Margin="4,0,0,0" Content="✕" Click="CloseProject_Click"
-                            ToolTip="Cerrar proyecto actual y limpiar editor"/>
+                            Padding="7,4" Margin="4,0,0,0" Content="✕" FontSize="11" Click="CloseProject_Click"
+                            ToolTip="Cerrar proyecto actual"/>
+                    <Border x:Name="DirtyBadge" Visibility="Collapsed"
+                            Background="{DynamicResource DuoOrangeBrush}" CornerRadius="7"
+                            Padding="7,2" Margin="6,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="Sin guardar" FontSize="10.5" FontWeight="Bold" Foreground="#FFFFFF"/>
+                    </Border>
+                </StackPanel>
 
+                <!-- Minimal Right Quick Actions -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <ToggleButton x:Name="EditorModeToggle" Style="{StaticResource DuoPillToggle}"
-                                  Margin="8,0,0,0" Click="EditorModeToggle_Click"
+                                  Padding="9,4" FontSize="11" Margin="0,0,6,0" Click="EditorModeToggle_Click"
                                   ToolTip="Alternar entre Configuración Básica (Visual) y Avanzada (Código)">
                         <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconSliders}" Width="13" Height="13" Stretch="Uniform"
+                            <Path Data="{StaticResource IconSliders}" Width="12" Height="12" Stretch="Uniform"
                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Margin="0,0,5,0"/>
                             <TextBlock x:Name="EditorModeLabel" Text="Avanzado"/>
                         </StackPanel>
                     </ToggleButton>
 
-                    <Border x:Name="DirtyBadge" Visibility="Collapsed"
-                            Background="{DynamicResource DuoOrangeBrush}" CornerRadius="8"
-                            Padding="7,3" Margin="8,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="Sin guardar" FontSize="11" FontWeight="Bold" Foreground="#FFFFFF"/>
-                    </Border>
-                </StackPanel>
-
-                <!-- Center Preview Controls -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <ToggleButton x:Name="Ratio169Btn" Content="16:9" Style="{StaticResource DuoPillToggle}" Padding="8,5" FontSize="11.5"
-                                  IsChecked="True" Margin="2,0" Click="AspectRatio_Click" Tag="1.777777"/>
-                    <ToggleButton x:Name="Ratio43Btn" Content="4:3" Style="{StaticResource DuoPillToggle}" Padding="8,5" FontSize="11.5"
-                                  Margin="2,0" Click="AspectRatio_Click" Tag="1.333333"/>
-
-                    <StackPanel x:Name="AdvancedCanvasControls" Orientation="Horizontal">
-                        <ToggleButton x:Name="Ratio1610Btn" Content="16:10" Style="{StaticResource DuoPillToggle}" Padding="8,5" FontSize="11.5"
-                                      Margin="2,0" Click="AspectRatio_Click" Tag="1.6"/>
-                        <ToggleButton x:Name="Ratio219Btn" Content="21:9" Style="{StaticResource DuoPillToggle}" Padding="8,5" FontSize="11.5"
-                                      Margin="2,0,8,0" Click="AspectRatio_Click" Tag="2.333333"/>
-
-                        <ToggleButton x:Name="MinmodeToggle" Content="Minmode" Style="{StaticResource DuoPillToggle}" Padding="9,5" FontSize="11.5"
-                                      Margin="2,0" Click="MinmodeToggle_Click" ToolTip="Simular cl_hud_minmode 1"/>
-                        <ToggleButton x:Name="ShowHiddenToggle" Content="Ocultos" Style="{StaticResource DuoPillToggle}" Padding="9,5" FontSize="11.5"
-                                      Margin="2,0" Click="ShowHiddenToggle_Click" ToolTip="Mostrar controles con visible 0 o -9999"/>
-                        <ToggleButton x:Name="MockToggleBtn" Content="Mock" Style="{StaticResource DuoPillToggle}" Padding="9,5" FontSize="11.5"
-                                      Margin="2,0" Click="MockToggle_Click" ToolTip="Simular valores en partida con fuentes .ttf reales"/>
-                        <ToggleButton x:Name="SnapToggleBtn" Style="{StaticResource DuoPillToggle}" IsChecked="True" Padding="8,5"
-                                      Margin="2,0" Click="SnapToggle_Click" ToolTip="Guías magnéticas (Snap) en el Wireframe 2D">
-                            <Path Data="{StaticResource IconMagnet}" Width="13" Height="13" Stretch="Uniform"
-                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
-                        </ToggleButton>
-                    </StackPanel>
-                </StackPanel>
-
-                <!-- Right Actions: AI Chat, Export, Theme, TF2 NetCon, Save + Reload -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ToggleButton x:Name="AiChatToggleBtn" Style="{StaticResource DuoPillToggle}" Padding="9,5"
+                    <ToggleButton x:Name="AiChatToggleBtn" Style="{StaticResource DuoPillToggle}" Padding="9,4"
                                   Margin="0,0,6,0" Click="AiChatToggle_Click"
                                   ToolTip="Abrir / ocultar Chat IA estilo VS Code (Ctrl+Alt+B)">
                         <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconSparkles}" Width="13" Height="13" Stretch="Uniform"
+                            <Path Data="{StaticResource IconSparkles}" Width="12" Height="12" Stretch="Uniform"
                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Margin="0,0,5,0"/>
-                            <TextBlock Text="Chat IA" FontSize="11.5"/>
+                            <TextBlock Text="Chat IA" FontSize="11"/>
                         </StackPanel>
                     </ToggleButton>
 
-                    <Button Style="{StaticResource DuoSecondaryButton}" Padding="8,6"
-                            Margin="0,0,6,0" Click="ExportZip_Click" ToolTip="Exportar HUD completo en .ZIP para tf/custom">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconExport}" Width="14" Height="14" Stretch="Uniform"
-                                  Fill="{DynamicResource DuoPurpleBrush}" Margin="0,0,5,0"/>
-                            <TextBlock Text=".ZIP"/>
-                        </StackPanel>
-                    </Button>
-
-                    <Button x:Name="ThemeToggleBtn" Style="{StaticResource DuoSecondaryButton}" Padding="9,6"
-                            Margin="0,0,6,0" Click="ThemeToggle_Click" ToolTip="Cambiar Tema Claro / Oscuro">
-                        <StackPanel Orientation="Horizontal">
-                            <Path x:Name="ThemeIconPath" Data="{StaticResource IconSun}" Width="15" Height="15" Stretch="Uniform"
-                                  Fill="{DynamicResource DuoYellowBrush}" Margin="0,0,5,0"/>
-                            <TextBlock x:Name="ThemeLabel" Text="Oscuro"/>
-                        </StackPanel>
-                    </Button>
-
-                    <Button x:Name="NetConBtn" Style="{StaticResource DuoBlueButton}" Padding="10,6"
+                    <Button x:Name="NetConBtn" Style="{StaticResource DuoBlueButton}" Padding="10,4"
                             Margin="0,0,6,0" Click="ConnectNetCon_Click" ToolTip="Conectar a TF2 (-netconport 2121)">
                         <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconDeploy}" Width="13" Height="13" Stretch="Uniform"
+                            <Path Data="{StaticResource IconDeploy}" Width="12" Height="12" Stretch="Uniform"
                                   Fill="#FFFFFF" Margin="0,0,5,0"/>
-                            <TextBlock x:Name="NetConStatusLabel" Text="Conectar TF2"/>
+                            <TextBlock x:Name="NetConStatusLabel" Text="Conectar TF2" FontSize="11"/>
                         </StackPanel>
                     </Button>
 
-                    <Button Style="{StaticResource DuoGreenButton}" Padding="12,6"
+                    <Button Style="{StaticResource DuoGreenButton}" Padding="11,4"
                             Click="SaveAndReload_Click" ToolTip="Guardar archivo y enviar hud_reloadscheme a TF2 (Ctrl+S)">
                         <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconSave}" Width="14" Height="14" Stretch="Uniform"
-                                  Fill="#FFFFFF" Margin="0,0,6,0"/>
-                            <TextBlock Text="Guardar + Reload"/>
+                            <Path Data="{StaticResource IconSave}" Width="12" Height="12" Stretch="Uniform"
+                                  Fill="#FFFFFF" Margin="0,0,5,0"/>
+                            <TextBlock Text="Guardar + Reload" FontSize="11"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -430,12 +431,48 @@
                                                     <TextBlock Text="Recargar HUD en TF2"/>
                                                 </StackPanel>
                                             </Button>
+                                            <Button Style="{StaticResource DuoSecondaryButton}" Click="ExportVpk_Click" Margin="0,0,0,6">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconCheck}" Width="13" Height="13" Stretch="Uniform" Fill="{DynamicResource DuoPurpleBrush}" Margin="0,0,6,0"/>
+                                                    <TextBlock Text="Exportar a .VPK único"/>
+                                                </StackPanel>
+                                            </Button>
                                             <Button Style="{StaticResource DuoSecondaryButton}" Click="CreateWorkCopy_Click">
                                                 <StackPanel Orientation="Horizontal">
                                                     <Path Data="{StaticResource IconReset}" Width="13" Height="13" Stretch="Uniform" Fill="{DynamicResource DuoGreenBrush}" Margin="0,0,6,0"/>
                                                     <TextBlock Text="Nueva copia limpia"/>
                                                 </StackPanel>
                                             </Button>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Pruebas Rápidas en TF2" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
+                                            <TextBlock Text="Envía comandos comunes directo a TF2 conectado por NetCon."
+                                                       TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6"/>
+                                            <WrapPanel>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="map itemtest" FontSize="10.5" Padding="7,4" Margin="0,0,4,4" Click="NetConQuickCmd_Click" Tag="map itemtest"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="Modelo 3D HUD" FontSize="10.5" Padding="7,4" Margin="0,0,4,4" Click="NetConQuickCmd_Click" Tag="toggle cl_hud_playerclass_use_playermodel 0 1"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="Daño agrupado" FontSize="10.5" Padding="7,4" Margin="0,0,4,4" Click="NetConQuickCmd_Click" Tag="toggle hud_combattext_batching 0 1"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="TargetID opaco" FontSize="10.5" Padding="7,4" Margin="0,0,0,4" Click="NetConQuickCmd_Click" Tag="tf_hud_target_id_alpha 200"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Puntos de Guardado (Snapshots)" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox x:Name="SnapshotLabelBox" Style="{StaticResource DuoInputBox}" Text="Antes de editar" Margin="0,0,4,0" FontSize="11"/>
+                                                <Button Grid.Column="1" Style="{StaticResource DuoBlueButton}" Content="Guardar" Padding="9,4" FontSize="11" Click="SaveSnapshot_Click"/>
+                                            </Grid>
+                                            <ComboBox x:Name="SnapshotsCombo" FontSize="11" Margin="0,0,0,6" DisplayMemberPath="Label"/>
+                                            <Button Style="{StaticResource DuoSecondaryButton}" Content="Restaurar Snapshot seleccionado" FontSize="11" Padding="8,4" Click="RestoreSnapshot_Click"/>
                                         </StackPanel>
                                     </Border>
 
@@ -640,6 +677,10 @@
                         <RadioButton x:Name="ZoneTargetBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="TargetID" Click="BasicZone_Click" Tag="resource/ui/targetid.res"/>
                         <RadioButton x:Name="ZoneScoreboardBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Scoreboard" Click="BasicZone_Click" Tag="resource/ui/scoreboard.res"/>
                         <RadioButton x:Name="ZoneMenuBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Menú" Click="BasicZone_Click" Tag="resource/ui/mainmenuoverride.res"/>
+                        <RadioButton x:Name="ZoneMatchBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Match" Click="BasicZone_Click" Tag="resource/ui/hudmatchstatus.res"/>
+                        <RadioButton x:Name="ZoneMetersBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Medidores" Click="BasicZone_Click" Tag="resource/ui/huditemeffectmeter.res"/>
+                        <RadioButton x:Name="ZoneFreezeBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="FreezeCam" Click="BasicZone_Click" Tag="resource/ui/freezepanel_basic.res"/>
+                        <RadioButton x:Name="ZoneClassesBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Clases" Click="BasicZone_Click" Tag="resource/ui/classselection.res"/>
                     </WrapPanel>
                 </Border>
 
@@ -721,57 +762,13 @@
                                     </Border>
                                 </Popup>
 
-                                <ToggleButton x:Name="SimAnimPlayBtn" Content="▶ Simular" Style="{StaticResource DuoPillToggle}"
-                                              FontSize="11" Padding="10,4" Margin="0,1,6,1" Click="SimAnimPlay_Click"/>
+                                <ToggleButton x:Name="PureInGameToggle" Content="Vista Pura" Style="{StaticResource DuoPillToggle}"
+                                              FontSize="10.5" Padding="9,4" Margin="0,1,6,1" Click="PureInGameToggle_Click"
+                                              ToolTip="Ocultar cuadrícula, guías y marcos del IDE para ver el HUD 1:1"/>
 
-                                <ToggleButton x:Name="AnimPopoverBtn" Style="{StaticResource DuoPillToggle}"
-                                              FontSize="11" Padding="9,4" Margin="0,1,0,1" Click="AnimPopoverBtn_Click">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Path Data="{StaticResource IconGear}" Width="12" Height="12" Stretch="Uniform"
-                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Margin="0,0,5,0"/>
-                                        <TextBlock Text="Animación"/>
-                                        <Path Data="{StaticResource IconChevronDown}" Width="10" Height="10" Stretch="Uniform"
-                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Margin="5,1,0,0"/>
-                                    </StackPanel>
-                                </ToggleButton>
-
-                                <Popup x:Name="AnimPopup" IsOpen="{Binding IsChecked, ElementName=AnimPopoverBtn, Mode=TwoWay}"
-                                       PlacementTarget="{Binding ElementName=AnimPopoverBtn}" Placement="Bottom"
-                                       StaysOpen="True" AllowsTransparency="True">
-                                    <Border Background="{DynamicResource BgSurfaceBrush}"
-                                            BorderBrush="{DynamicResource BorderBrushStrong}" BorderThickness="1.5"
-                                            CornerRadius="12" Padding="12" Margin="0,4,0,0" MinWidth="270">
-                                        <StackPanel>
-                                            <DockPanel Margin="0,0,0,6">
-                                                <Button DockPanel.Dock="Right" Style="{StaticResource DuoSecondaryButton}" Content="Cerrar"
-                                                        FontSize="10" Padding="8,2" Click="CloseCanvasPopups_Click"/>
-                                                <TextBlock Text="ANIMACIÓN EN VIVO" FontSize="10" FontWeight="ExtraBold"
-                                                           Foreground="{DynamicResource DuoGreenBrush}" VerticalAlignment="Center"/>
-                                            </DockPanel>
-                                            <TextBlock Text="Evento (toonhudanimations.txt)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,3"/>
-                                            <ComboBox x:Name="SimAnimEventCombo" FontSize="11" Margin="0,0,0,8"
-                                                      SelectionChanged="SimAnimEventCombo_SelectionChanged"/>
-
-                                            <Grid Margin="0,0,0,10">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                                    <TextBlock Text="Velocidad" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,3"/>
-                                                    <ComboBox x:Name="SimAnimSpeedCombo" FontSize="11"/>
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="1">
-                                                    <TextBlock Text="Color" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,3"/>
-                                                    <controls:DuoColorPickerControl x:Name="SimAnimColorPicker" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Grid>
-
-                                            <Button Style="{StaticResource DuoGreenButton}" Content="Guardar cambios en animación" FontSize="11" Padding="10,5"
-                                                    Click="SimAnimSave_Click" ToolTip="Guarda color y velocidad en scripts/toonhudanimations.txt"/>
-                                        </StackPanel>
-                                    </Border>
-                                </Popup>
+                                <Button x:Name="ZoomResetBtn" Style="{StaticResource DuoSecondaryButton}" Content="Zoom: 100%"
+                                        FontSize="10.5" Padding="8,4" Margin="0,1,0,1" Click="ResetZoom_Click"
+                                        ToolTip="Rueda del ratón para Zoom · Botón central o Espacio+Arrastrar para Pan · Clic para restablecer 100%"/>
                             </WrapPanel>
                         </Border>
 
@@ -874,7 +871,7 @@
 
                                     <StackPanel x:Name="BasicCustomTextRow" Visibility="Collapsed" Margin="0,0,0,8">
                                         <TextBlock Text="Texto visible" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
-                                        <Grid>
+                                        <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
@@ -883,6 +880,17 @@
                                             <Button Grid.Column="1" Style="{StaticResource DuoBlueButton}" Padding="10,4" Content="OK"
                                                     Click="ApplyBasicText_Click" ToolTip="Actualizar texto de la etiqueta"/>
                                         </Grid>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Style="{StaticResource DuoSecondaryButton}" Content="Izq" FontSize="10.5" Padding="4,3" Margin="0,0,2,0" Click="CustomLabelAlign_Click" Tag="west"/>
+                                            <Button Grid.Column="1" Style="{StaticResource DuoSecondaryButton}" Content="Centro" FontSize="10.5" Padding="4,3" Margin="2,0" Click="CustomLabelAlign_Click" Tag="center"/>
+                                            <Button Grid.Column="2" Style="{StaticResource DuoSecondaryButton}" Content="Der" FontSize="10.5" Padding="4,3" Margin="2,0,0,0" Click="CustomLabelAlign_Click" Tag="east"/>
+                                        </Grid>
+                                        <ComboBox x:Name="InspBasicLabelFontCombo" Margin="0,6,0,0" FontSize="11" SelectionChanged="InspBasicLabelFontCombo_SelectionChanged"/>
                                     </StackPanel>
 
                                     <CheckBox x:Name="InspBasicVisible" Content="Mostrar elemento en pantalla"
@@ -895,6 +903,11 @@
                                                   Fill="{DynamicResource DuoOrangeBrush}" Margin="0,0,6,0"/>
                                             <TextBlock Text="Restaurar solo este elemento" FontSize="11.5"/>
                                         </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="DuplicateCustomElementBtn" Visibility="Collapsed" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="8,5" Margin="0,6,0,0"
+                                            Click="DuplicateCustomElement_Click" ToolTip="Duplicar este elemento personalizado (Ctrl+D)">
+                                        <TextBlock Text="Duplicar elemento (Ctrl+D)" FontSize="11.5" FontWeight="SemiBold"/>
                                     </Button>
 
                                     <Button x:Name="DeleteCustomElementBtn" Visibility="Collapsed" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="8,5" Margin="0,6,0,0"

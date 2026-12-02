@@ -1,4 +1,5 @@
 using System.Globalization;
+using Tf2HudIde.Core.Assets;
 using Tf2HudIde.Core.Scheme;
 using Tf2HudIde.Core.Vdf;
 
@@ -142,36 +143,136 @@ public static class HudZonePresetsService
         var root = doc.PrimarySection;
         if (root == null) return (false, "mainmenuoverride.res vacío.");
 
-        var mainHeader = root.FindSection("MainMenuOverride");
+        var menuPanel = root.FindSection("G_MenuPanel");
+        var wallPanel = root.FindSection("G_Wall");
         var bg = root.FindSection("Background");
+        var customBg = root.FindSection("CustomMenuBackground");
+        var colorOverlay = root.FindSection("ColorOverlay");
         var rankPanel = root.FindSection("RankModelPanel");
         var rankBorder = root.FindSection("RankBorder");
+        var friendsPanel = root.FindSection("G_FriendsPanel");
         var friends = root.FindSection("FriendsContainer");
+        var characterImg = root.FindSection("TFCharacterImage");
+        var logoImg = root.FindSection("TFLogoImage");
 
         switch (kind)
         {
             case MainMenuPresetKind.ModernMinimal:
-                mainHeader?.SetOrAddProperty("button_x_offset", "-285");
-                mainHeader?.SetOrAddProperty("button_y", "135");
-                friends?.SetOrAddProperty("visible", "0");
+                if (menuPanel != null)
+                {
+                    menuPanel.SetOrAddProperty("xpos", "c-310");
+                    menuPanel.SetOrAddProperty("ypos", "110");
+                }
+                if (wallPanel != null)
+                {
+                    wallPanel.SetOrAddProperty("visible", "1");
+                    wallPanel.SetOrAddProperty("wide", "160");
+                }
+                if (customBg != null) { customBg.SetOrAddProperty("visible", "0"); customBg.SetOrAddProperty("xpos", "9999"); }
+                if (friendsPanel != null) { friendsPanel.SetOrAddProperty("visible", "0"); friendsPanel.SetOrAddProperty("xpos", "9999"); }
+                if (friends != null) { friends.SetOrAddProperty("visible", "0"); friends.SetOrAddProperty("xpos", "9999"); }
+                if (characterImg != null) { characterImg.SetOrAddProperty("visible", "0"); characterImg.SetOrAddProperty("xpos", "9999"); }
+                logoImg?.SetOrAddProperty("visible", "1");
                 rankPanel?.SetOrAddProperty("visible", "1");
                 rankBorder?.SetOrAddProperty("visible", "1");
-                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 90);
+                colorOverlay?.SetOrAddProperty("paintbackground", "1");
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuShader", 185);
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 70);
                 break;
 
             case MainMenuPresetKind.ClassicFull:
-                mainHeader?.SetOrAddProperty("button_x_offset", "-285");
-                mainHeader?.SetOrAddProperty("button_y", "120");
-                friends?.SetOrAddProperty("visible", "1");
-                rankPanel?.SetOrAddProperty("visible", "1");
+                if (menuPanel != null)
+                {
+                    menuPanel.SetOrAddProperty("xpos", "c-310");
+                    menuPanel.SetOrAddProperty("ypos", "80");
+                }
+                if (customBg != null) { customBg.SetOrAddProperty("visible", "0"); customBg.SetOrAddProperty("xpos", "9999"); }
+                if (friendsPanel != null)
+                {
+                    friendsPanel.SetOrAddProperty("visible", "1");
+                    friendsPanel.SetOrAddProperty("enabled", "1");
+                    friendsPanel.SetOrAddProperty("xpos", "2");
+                    friendsPanel.SetOrAddProperty("ypos", "20");
+                    friendsPanel.SetOrAddProperty("wide", "160");
+                    friendsPanel.SetOrAddProperty("tall", "195");
+                }
+                if (friends != null)
+                {
+                    friends.SetOrAddProperty("visible", "1");
+                    friends.SetOrAddProperty("enabled", "1");
+                    friends.SetOrAddProperty("xpos", "2");
+                    friends.SetOrAddProperty("ypos", "20");
+                    friends.SetOrAddProperty("wide", "160");
+                    friends.SetOrAddProperty("tall", "195");
+                }
+                if (characterImg != null)
+                {
+                    characterImg.SetOrAddProperty("visible", "1");
+                    characterImg.SetOrAddProperty("enabled", "1");
+                    characterImg.SetOrAddProperty("xpos", "c-130");
+                    characterImg.SetOrAddProperty("ypos", "221");
+                    characterImg.SetOrAddProperty("wide", "159");
+                    characterImg.SetOrAddProperty("tall", "141");
+                }
+                logoImg?.SetOrAddProperty("visible", "1");
+                rankPanel?.SetOrAddProperty("visible", "0");
                 rankBorder?.SetOrAddProperty("visible", "1");
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuShader", 0);
                 UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 0);
                 break;
 
             case MainMenuPresetKind.CustomBackgroundActive:
-                bg?.SetOrAddProperty("visible", "1");
-                bg?.SetOrAddProperty("enabled", "1");
-                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 65);
+                if (bg != null)
+                {
+                    bg.SetOrAddProperty("ControlName", "ImagePanel");
+                    bg.SetOrAddProperty("xpos", "0");
+                    bg.SetOrAddProperty("ypos", "0");
+                    bg.SetOrAddProperty("zpos", "-200");
+                    bg.SetOrAddProperty("wide", "f0");
+                    bg.SetOrAddProperty("tall", "480");
+                    bg.SetOrAddProperty("scaleImage", "1");
+                    bg.SetOrAddProperty("visible", "1");
+                    bg.SetOrAddProperty("enabled", "1");
+                    var imgRef = bg.GetValue("image");
+                    if (!string.IsNullOrWhiteSpace(imgRef))
+                    {
+                        foreach (var cond in bg.Sections)
+                        {
+                            if (cond.Key.StartsWith("if_wider", StringComparison.OrdinalIgnoreCase) ||
+                                cond.Key.StartsWith("if_taller", StringComparison.OrdinalIgnoreCase))
+                            {
+                                cond.SetOrAddProperty("wide", "f0");
+                                cond.SetOrAddProperty("tall", "480");
+                                if (cond.FindProperties("image").Any())
+                                    cond.SetOrAddProperty("image", imgRef);
+                            }
+                            else if (cond.Key.StartsWith("if_", StringComparison.OrdinalIgnoreCase))
+                            {
+                                cond.SetOrAddProperty("image", imgRef);
+                            }
+                        }
+
+                        VtfEncoder.UpsertCustomMenuBackgroundSection(root, bg, imgRef);
+                    }
+                }
+                if (menuPanel != null)
+                {
+                    menuPanel.SetOrAddProperty("xpos", "c-320");
+                    menuPanel.SetOrAddProperty("ypos", "90");
+                }
+                foreach (var hideSec in new[] { friendsPanel, friends, characterImg })
+                {
+                    if (hideSec == null) continue;
+                    hideSec.SetOrAddProperty("visible", "0");
+                    hideSec.SetOrAddProperty("enabled", "0");
+                    hideSec.SetOrAddProperty("xpos", "9999");
+                    hideSec.SetOrAddProperty("ypos", "9999");
+                    hideSec.SetOrAddProperty("wide", "0");
+                    hideSec.SetOrAddProperty("tall", "0");
+                }
+                colorOverlay?.SetOrAddProperty("paintbackground", "1");
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuShader", 0);
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 0);
                 break;
         }
 
@@ -179,8 +280,22 @@ public static class HudZonePresetsService
         return (true, $"Preset Menú Principal '{kind}' aplicado correctamente.");
     }
 
-    public static bool SetMainMenuOverlayOpacity(string projectRoot, int alpha0To255) =>
-        UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", Math.Clamp(alpha0To255, 0, 255));
+    public static bool SetMainMenuOverlayOpacity(string projectRoot, int alpha0To255)
+    {
+        var menuPath = Path.Combine(projectRoot, "resource", "ui", "mainmenuoverride.res");
+        if (File.Exists(menuPath))
+        {
+            var doc = VdfParser.ParseFile(menuPath);
+            var overlay = doc.PrimarySection?.FindSection("ColorOverlay");
+            if (overlay != null)
+            {
+                overlay.SetOrAddProperty("visible", "1");
+                overlay.SetOrAddProperty("paintbackground", "1");
+                File.WriteAllText(menuPath, doc.ToText());
+            }
+        }
+        return UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", Math.Clamp(alpha0To255, 0, 255));
+    }
 
     public static int ReadMainMenuOverlayOpacity(string projectRoot)
     {
@@ -205,7 +320,7 @@ public static class HudZonePresetsService
         if (!SchemeIndexer.TryParseRgba(prop.Value, out byte r, out byte g, out byte b, out _))
             return false;
 
-        prop.Value = string.Create(CultureInfo.InvariantCulture, $"{r} {g} {b} {alpha}");
+        colors.SetOrAddProperty(prop.Key, string.Create(CultureInfo.InvariantCulture, $"{r} {g} {b} {alpha}"), prop.Condition);
         File.WriteAllText(colorsPath, doc.ToText());
         return true;
     }

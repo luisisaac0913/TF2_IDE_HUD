@@ -1,0 +1,76 @@
+<Window x:Class="Tf2HudIde.App.AnimSimulatorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:Tf2HudIde.App.Controls"
+        Title="Simulador de Animaciones HUD"
+        Width="420" Height="370"
+        MinWidth="380" MinHeight="340"
+        ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BgAppBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="SIMULADOR DE ANIMACIONES EN VIVO" FontSize="11" FontWeight="ExtraBold"
+                       Foreground="{DynamicResource DuoGreenBrush}"/>
+            <TextBlock Text="Previsualiza en el lienzo principal y edita keyframes reales en scripts/toonhudanimations.txt."
+                       TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+        </StackPanel>
+
+        <Border Grid.Row="1" Background="{DynamicResource BgSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="1.5"
+                CornerRadius="12" Padding="14">
+            <StackPanel>
+                <TextBlock Text="Evento de animación" FontSize="11" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
+                <ComboBox x:Name="EventCombo" FontSize="12" Margin="0,0,0,12"
+                          SelectionChanged="EventCombo_SelectionChanged"/>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                        <TextBlock Text="Multiplicador de velocidad" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="SpeedCombo" FontSize="12"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" MinWidth="120">
+                        <TextBlock Text="Color objetivo" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
+                        <controls:DuoColorPickerControl x:Name="ColorPicker" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Grid>
+
+                <Border Background="{DynamicResource BgSurfaceAltBrush}"
+                        BorderBrush="{DynamicResource BorderBrushMain}" BorderThickness="1"
+                        CornerRadius="8" Padding="10,8" Margin="0,2,0,0">
+                    <DockPanel>
+                        <ToggleButton x:Name="PlayToggle" Content="▶ Simular" Style="{StaticResource DuoPillToggle}"
+                                      DockPanel.Dock="Left" FontSize="11.5" Padding="12,5" Click="PlayToggle_Click"/>
+                        <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="LiveTimeLabel" Text="Detenido · 0.00 s" FontSize="11.5" FontWeight="SemiBold"/>
+                            <ProgressBar x:Name="CycleProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <DockPanel Grid.Row="2" Margin="0,12,0,0" LastChildFill="False">
+            <Button x:Name="SaveAnimBtn" Style="{StaticResource DuoGreenButton}"
+                    DockPanel.Dock="Left" Content="Guardar en toonhudanimations.txt"
+                    FontSize="12" Padding="14,7" Click="SaveAnimBtn_Click"/>
+            <Button Style="{StaticResource DuoSecondaryButton}" DockPanel.Dock="Right"
+                    Content="Cerrar" FontSize="11.5" Padding="12,7" Click="Close_Click"/>
+        </DockPanel>
+    </Grid>
+</Window>

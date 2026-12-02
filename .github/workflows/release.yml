@@ -1,0 +1,49 @@
+name: Release TF2 HUD IDE Studio
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+          include-prerelease: true
+
+      - name: Build Release solution
+        run: |
+          dotnet build Tf2HudIde.sln -c Release --nologo --disable-build-servers
+          dotnet build tests\Tf2HudIde.Tests\Tf2HudIde.Tests.csproj -c Release --nologo --disable-build-servers
+
+      - name: Run automated test suite
+        run: dotnet tests\Tf2HudIde.Tests\bin\Release\net11.0\Tf2HudIde.Tests.dll
+
+      - name: Package Studio Release ZIP
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "Tf2HudStudio"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "src\Tf2HudIde.Launcher\bin\Release\net11.0-windows\*" $stage -Recurse -Force
+          Copy-Item "src\Tf2HudIde.App\bin\Release\net11.0-windows\*" $stage -Recurse -Force
+          Copy-Item "templates" (Join-Path $stage "templates") -Recurse -Force
+          Copy-Item "Documentacion" (Join-Path $stage "Documentacion") -Recurse -Force
+          Compress-Archive -Path "$stage\*" -DestinationPath "Tf2HudStudio-win-x64.zip" -Force
+
+      - name: Upload GitHub Release Asset
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Tf2HudStudio-win-x64.zip

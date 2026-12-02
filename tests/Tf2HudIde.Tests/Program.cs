@@ -35,6 +35,7 @@ internal static class Program
         RunSuite("StudioV3AndAiActionsTests (Palettes, .ttf fonts, single restore, overlaps, AI BYOK)", () => TestStudioV3AndAiActions(templateRoot));
         RunSuite("LauncherAndUpdaterTests (CLI launch options, GitHub commits/releases, HUD git init)", () => TestLauncherAndUpdater(templateRoot));
         RunSuite("Tf2FidelityAndAssetsTests (VPK reader, VTF encoder, Anim sim, Scoreboard/Menu presets, WAV)", () => TestTf2FidelityAndAssets(templateRoot));
+        RunSuite("NextLevelRenderingTests (Borders, VGUI properties, TF2 localization, VPK sprites)", () => TestNextLevelRendering(templateRoot));
         RunSuite("WhatIfAdversarialTests (Edge cases, corrupt inputs, empty workspace, security & recovery)", () => TestWhatIfAdversarial(templateRoot));
 
         Console.WriteLine();
@@ -636,11 +637,82 @@ internal static class Program
             Assert(blockedTraversal, "Blocked path traversal in VtfEncoder materialsSubFolder");
             Assert(VtfEncoder.ApplyMainMenuBackground(dest, hudRef), "Linked custom VTF to mainmenuoverride.res Background");
 
+            // Verify Bloque 0 fixes: if_christmas_1/if_halloween_* overridden, ControlName=ImagePanel, o1.6 solver, foreground hidden, menu presets mutate G_MenuPanel & G_MainMenuShader
+            var menuDoc = VdfParser.ParseFile(Path.Combine(dest, "resource", "ui", "mainmenuoverride.res"));
+            var bgSec = menuDoc.PrimarySection?.FindSection("Background");
+            var customBgSec = menuDoc.PrimarySection?.FindSection("CustomMenuBackground");
+            var xmas1Img = bgSec?.FindSection("if_christmas_1")?.GetValue("image");
+            var charSec = menuDoc.PrimarySection?.FindSection("TFCharacterImage");
+            var friendsSec = menuDoc.PrimarySection?.FindSection("G_FriendsPanel");
+            Assert(bgSec?.GetValue("ControlName") == "ImagePanel" &&
+                   xmas1Img == hudRef &&
+                   customBgSec?.GetValue("zpos") == "-198" &&
+                   customBgSec?.GetValue("image") == hudRef &&
+                   charSec?.GetValue("visible") == "0" && charSec?.GetValue("xpos") == "9999" &&
+                   friendsSec?.GetValue("visible") == "0" && friendsSec?.GetValue("xpos") == "9999",
+                "ApplyMainMenuBackground overrode seasonal if_christmas_1, created CustomMenuBackground, and pushed TFCharacterImage/G_FriendsPanel offscreen");
+
+            var opaqueVmt = VtfEncoder.GenerateUnlitVmt("console/test_bg", translucent: false);
+            Assert(opaqueVmt.Contains("\"$nolod\"", StringComparison.OrdinalIgnoreCase) &&
+                   opaqueVmt.Contains("\"$ignorez\"", StringComparison.OrdinalIgnoreCase),
+                "VtfEncoder generates Valve-compatible UnlitGeneric .vmt with $nolod and $ignorez");
+
+            var simCustomDir = Path.Combine(Path.GetDirectoryName(dest)!, "sim_custom_dir");
+            var simPhysicalHud = Path.Combine(simCustomDir, "SimHud");
+            Directory.CreateDirectory(Path.Combine(simPhysicalHud, "resource", "ui"));
+            File.WriteAllText(Path.Combine(simPhysicalHud, "resource", "ui", "mainmenuoverride.res"), "stale");
+            int syncedCount = Tf2CustomDeployer.SyncIfPhysicalCopyExists(simCustomDir, "SimHud", dest);
+            Assert(syncedCount > 0 &&
+                   File.ReadAllText(Path.Combine(simPhysicalHud, "resource", "ui", "mainmenuoverride.res")).Contains("CustomMenuBackground"),
+                "Tf2CustomDeployer.SyncIfPhysicalCopyExists mirrors IDE edits into existing tf/custom copy");
+
+            var menuBoxes = VguiLayoutSolver.SolveDocument(dest, menuDoc);
+            var bgSolved = menuBoxes.FirstOrDefault(b => b.SectionKey == "Background");
+            Assert(bgSolved != null && bgSolved.Width >= 800 && bgSolved.Children.All(c => !c.SectionKey.StartsWith("if_", StringComparison.OrdinalIgnoreCase)),
+                "VguiLayoutSolver resolved full-width Background and filtered out if_* sub-blocks");
+            Assert(Math.Abs(VguiLayoutSolver.ResolveAxisSize("o1.6", 853, 60, 480) - 768) < 0.01,
+                "Resolved o-prefixed aspect size expression (o1.6 -> 768)");
+
             var (sbOk, _) = HudZonePresetsService.ApplyScoreboardPreset(dest, ScoreboardPresetKind.Comp6v6);
             Assert(sbOk && HudZonePresetsService.SetScoreboardOpacity(dest, 180), "Applied Scoreboard 6v6 preset & opacity");
 
+            var (modOk, _) = HudZonePresetsService.ApplyMainMenuPreset(dest, MainMenuPresetKind.ModernMinimal);
+            var modScheme = SchemeIndexer.Build(dest);
+            var (clsOk, _) = HudZonePresetsService.ApplyMainMenuPreset(dest, MainMenuPresetKind.ClassicFull);
+            var clsDoc = VdfParser.ParseFile(Path.Combine(dest, "resource", "ui", "mainmenuoverride.res"));
             var (menuOk, _) = HudZonePresetsService.ApplyMainMenuPreset(dest, MainMenuPresetKind.CustomBackgroundActive);
-            Assert(menuOk && HudZonePresetsService.SetMainMenuOverlayOpacity(dest, 85), "Applied MainMenu preset & overlay opacity");
+            Assert(modOk && modScheme.Colors["G_MainMenuShader"].A == 185 &&
+                   clsOk && clsDoc.PrimarySection?.FindSection("TFCharacterImage")?.GetValue("visible") == "1" &&
+                   menuOk && HudZonePresetsService.SetMainMenuOverlayOpacity(dest, 85),
+                "MainMenu presets visibly switch G_MainMenuShader, TFCharacterImage, G_FriendsPanel & ColorOverlay");
+
+            // Verify Bloque 1, 3, 4, 5 Core services: HudEffectMetersService, VpkWriter round-trip, Duplicate/Align, HudSnapshotService
+            var meterBase = Path.Combine(dest, "resource", "ui", "huditemeffectmeter.res");
+            var meterSpy = Path.Combine(dest, "resource", "ui", "huditemeffectmeter_spy.res");
+            var spyDoc = VdfParser.ParseFile(meterSpy);
+            spyDoc.PrimarySection?.FindSection("HudItemEffectMeter")?.SetOrAddProperty("ypos", "r32");
+            File.WriteAllText(meterSpy, spyDoc.ToText());
+            var baseDoc = VdfParser.ParseFile(meterBase);
+            baseDoc.PrimarySection?.FindSection("HudItemEffectMeter")?.SetOrAddProperty("ypos", "r99");
+            File.WriteAllText(meterBase, baseDoc.ToText());
+            int syncedMeters = HudEffectMetersService.SyncAllMetersFromBase(dest);
+            Assert(syncedMeters >= 1 && VdfParser.ParseFile(meterSpy).PrimarySection?.FindSection("HudItemEffectMeter")?.GetValue("ypos") == "r99",
+                "HudEffectMetersService synchronized ypos across class meters");
+
+            var snapRoot = Path.Combine(tempDir, "snaps");
+            var snapSvc = new HudSnapshotService(snapRoot);
+            var (snapOk, snapInfo, _) = snapSvc.CreateSnapshot(dest, "BeforeTestEdit");
+            File.WriteAllText(Path.Combine(dest, "resource", "ui", "hudplayerhealth.res"), "\"Temp\" {}");
+            var (restOk, _) = snapSvc.RestoreSnapshot(dest, snapInfo!);
+            Assert(snapOk && snapInfo != null && restOk && File.ReadAllText(Path.Combine(dest, "resource", "ui", "hudplayerhealth.res")).Contains("PlayerStatusHealthValue"),
+                "HudSnapshotService created and restored full HUD snapshot");
+
+            var outVpk = Path.Combine(tempDir, "fid_pack.vpk");
+            var (vpkOk, vpkCount, _) = VpkWriter.ExportToVpk(dest, outVpk);
+            var readInfo = VpkArchiveReader.ExtractEntryBytes(outVpk, "info.vdf");
+            var readCustomVtf = VpkArchiveReader.ExtractEntryBytes(outVpk, "materials/console/my_custom_bg.vtf");
+            Assert(vpkOk && vpkCount > 100 && readInfo != null && readCustomVtf != null && readCustomVtf.Length > 80,
+                "VpkWriter -> VpkArchiveReader single-file .VPK round-trip verified");
 
             var animPath = Path.Combine(dest, "scripts", "toonhudanimations.txt");
             Assert(HudAnimationSimulator.UpdateEventColorAndSpeed(animPath, "HudHealthDyingPulse", "255 90 90 255", 1.5),
@@ -856,6 +928,80 @@ internal static class Program
                 Directory.Delete(tempHud, recursive: true);
             }
         }
+    }
+
+    private static void TestNextLevelRendering(string root)
+    {
+        // 1. Extended Border indexing from clientscheme_borders.res
+        var scheme = SchemeIndexer.Build(root);
+        Assert(scheme.Borders.TryGetValue("G_HealthBorder", out var healthBorder) &&
+               !string.IsNullOrWhiteSpace(healthBorder.LineColorRaw) && healthBorder.LineThickness >= 1,
+            "SchemeIndexer extracts LineColorRaw and LineThickness for G_HealthBorder");
+        Assert(scheme.Borders.TryGetValue("SharpMainMenuButton", out var sharpBtnBorder) &&
+               sharpBtnBorder.BackgroundType == "2" &&
+               !string.IsNullOrWhiteSpace(sharpBtnBorder.ColorRaw) &&
+               !string.IsNullOrWhiteSpace(sharpBtnBorder.ImagePath) &&
+               sharpBtnBorder.SrcCornerHeight > 0,
+            "SchemeIndexer extracts BackgroundType=2, ColorRaw, ImagePath, and SrcCornerHeight for SharpMainMenuButton");
+
+        // 2. VGUI solver extracts SubImage, DrawColorRaw, DefaultBgColorRaw, BorderName & PaintBorder
+        var menuRes = Path.Combine(root, "resource", "ui", "mainmenuoverride.res");
+        var menuBoxes = VguiLayoutSolver.SolveDocument(root, VdfParser.ParseFile(menuRes));
+        var setupWrapper = FindBoxRecursive(menuBoxes, "CharacterSetupButton");
+        var setupBtn = setupWrapper != null ? FindBoxRecursive(setupWrapper.Children, "SubButton") : null;
+        setupBtn ??= FindBoxRecursiveByControlName(menuBoxes, "CExImageButton");
+        Assert(setupBtn != null && setupBtn.ControlName.Equals("CExImageButton", StringComparison.OrdinalIgnoreCase),
+            "VguiLayoutSolver locates CExImageButton (SubButton) in mainmenuoverride.res");
+        Assert(!string.IsNullOrWhiteSpace(setupBtn!.BorderName) &&
+               !string.IsNullOrWhiteSpace(setupBtn.DrawColorRaw) &&
+               !string.IsNullOrWhiteSpace(setupBtn.DefaultFgColorRaw),
+            "CExImageButton extracts border_default, image_drawcolor, and defaultFgColor_override metadata");
+
+        // 3. TF2 localization tokens
+        Assert(Tf2LocalizationTokens.Resolve("#GameMenu_Options") == "OPCIONES",
+            "#GameMenu_Options localizes cleanly");
+        Assert(Tf2LocalizationTokens.Resolve("#TF_Scout") == "SCOUT" &&
+               Tf2LocalizationTokens.Resolve("#TF_Medic") == "MEDIC",
+            "Class localization tokens resolve cleanly");
+        Assert(!Tf2LocalizationTokens.Resolve("#GameMenu_SomeFutureToken")!.StartsWith('#'),
+            "Unknown # tokens fall back cleanly without '#' prefix");
+
+        // 4. Local VPK sprite extraction + caching (when local TF2 install is present)
+        var tfDir = VpkArchiveReader.ResolveTf2Dir();
+        if (VpkArchiveReader.IsValidTf2Dir(tfDir))
+        {
+            Tf2LocalizationTokens.SetTf2Directory(tfDir);
+            var scoutSprite = VpkArchiveReader.TryLoadTf2VtfSprite(tfDir, "../hud/class_scoutred");
+            var weaponSprite = VpkArchiveReader.TryLoadTf2KillfeedIcon(tfDir, "d_scattergun");
+            Assert(scoutSprite != null && scoutSprite.Width > 0 && scoutSprite.Height > 0,
+                "VpkArchiveReader extracts class_scoutred.vtf sprite from TF2 VPK/cache");
+            Assert(weaponSprite != null && weaponSprite.Width > 0 && weaponSprite.Height > 0,
+                "VpkArchiveReader crops d_scattergun killfeed sprite from TF2 VPK atlas/mod_textures.txt");
+        }
+    }
+
+    private static SolvedControlBox? FindBoxRecursive(IReadOnlyList<SolvedControlBox> boxes, string key)
+    {
+        foreach (var b in boxes)
+        {
+            if (b.SectionKey.Equals(key, StringComparison.OrdinalIgnoreCase))
+                return b;
+            var child = FindBoxRecursive(b.Children, key);
+            if (child != null) return child;
+        }
+        return null;
+    }
+
+    private static SolvedControlBox? FindBoxRecursiveByControlName(IReadOnlyList<SolvedControlBox> boxes, string controlName)
+    {
+        foreach (var b in boxes)
+        {
+            if (b.ControlName.Equals(controlName, StringComparison.OrdinalIgnoreCase))
+                return b;
+            var child = FindBoxRecursiveByControlName(b.Children, controlName);
+            if (child != null) return child;
+        }
+        return null;
     }
 
     private sealed class FakeErrorHttpHandler : HttpMessageHandler

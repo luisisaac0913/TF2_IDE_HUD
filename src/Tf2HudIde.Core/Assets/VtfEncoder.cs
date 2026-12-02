@@ -77,7 +77,10 @@ public static class VtfEncoder
         sb.AppendLine("\"UnlitGeneric\"");
         sb.AppendLine("{");
         sb.AppendLine($"\t\"$basetexture\"\t\t\"{cleanBase}\"");
-        sb.AppendLine($"\t\"$translucent\"\t\t\"{(translucent ? "1" : "0")}\"");
+        if (translucent)
+            sb.AppendLine("\t\"$translucent\"\t\t\"1\"");
+        else
+            sb.AppendLine("\t\"$nolod\"\t\t\t\"1\"");
         sb.AppendLine("\t\"$vertexcolor\"\t\t\"1\"");
         sb.AppendLine("\t\"$vertexalpha\"\t\t\"1\"");
         sb.AppendLine("\t\"$no_fullbright\"\t\"1\"");
@@ -130,13 +133,113 @@ public static class VtfEncoder
         if (!File.Exists(menuFile)) return false;
 
         var doc = VdfParser.ParseFile(menuFile);
-        var bg = doc.PrimarySection?.FindSection("Background");
-        if (bg == null) return false;
+        var root = doc.PrimarySection;
+        var bg = root?.FindSection("Background");
+        if (root == null || bg == null) return false;
 
+        // Convert to full-viewport ImagePanel so TF2 stretches cleanly without 9-slice distortion
+        bg.SetOrAddProperty("ControlName", "ImagePanel");
+        bg.SetOrAddProperty("xpos", "0");
+        bg.SetOrAddProperty("ypos", "0");
+        bg.SetOrAddProperty("zpos", "-200");
+        bg.SetOrAddProperty("wide", "f0");
+        bg.SetOrAddProperty("tall", "480");
         bg.SetOrAddProperty("visible", "1");
+        bg.SetOrAddProperty("enabled", "1");
+        bg.SetOrAddProperty("scaleImage", "1");
         bg.SetOrAddProperty("image", hudRelativeImageRef);
+
+        // Override seasonal (if_christmas_1, if_halloween_*, if_fullmoon) and aspect (if_wider/if_taller)
+        // sub-blocks so TF2 never swaps the custom PNG back to Smissmas/Halloween artwork in-game.
+        foreach (var cond in bg.Sections)
+        {
+            if (cond.Key.StartsWith("if_wider", StringComparison.OrdinalIgnoreCase) ||
+                cond.Key.StartsWith("if_taller", StringComparison.OrdinalIgnoreCase))
+            {
+                cond.SetOrAddProperty("wide", "f0");
+                cond.SetOrAddProperty("tall", "480");
+                if (cond.FindProperties("image").Any())
+                    cond.SetOrAddProperty("image", hudRelativeImageRef);
+            }
+            else if (cond.Key.StartsWith("if_", StringComparison.OrdinalIgnoreCase))
+            {
+                cond.SetOrAddProperty("image", hudRelativeImageRef);
+            }
+        }
+
+        // Dedicated CustomMenuBackground layer (zpos -198) without if_* conditionals so TF2's seasonal C++
+        // Smissmas/Halloween logic cannot reset the background image back to stock artwork in-game.
+        UpsertCustomMenuBackgroundSection(root, bg, hudRelativeImageRef);
+
+        // Hide and push off-screen so TF2 C++ PerformLayout cannot re-show TFCharacterImage/Friends panels
+        HidePanelOffscreen(root.FindSection("TFCharacterImage"));
+        HidePanelOffscreen(root.FindSection("G_FriendsPanel"));
+        HidePanelOffscreen(root.FindSection("FriendsContainer"));
+
         File.WriteAllText(menuFile, doc.ToText());
+
+        // Clear dark overlay & sidebar wall shader so the custom background isn't dimmed out
+        SetSchemeColorTokenAlphaZero(projectRoot, "G_MainMenuOverlay");
+        SetSchemeColorTokenAlphaZero(projectRoot, "G_MainMenuShader");
         return true;
+    }
+
+    public static VdfSectionNode UpsertCustomMenuBackgroundSection(
+        VdfSectionNode root,
+        VdfSectionNode anchorBg,
+        string hudRelativeImageRef)
+    {
+        var customBg = root.FindSection("CustomMenuBackground");
+        if (customBg == null)
+        {
+            customBg = new VdfSectionNode
+            {
+                Key = "CustomMenuBackground",
+                KeyRaw = "\"CustomMenuBackground\"",
+                LeadingTrivia = "\r\n\t",
+                BeforeOpenBraceTrivia = "\r\n\t",
+                ClosingLeadingTrivia = "\r\n\t",
+                Parent = root
+            };
+            int bgIdx = root.Children.IndexOf(anchorBg);
+            root.Children.Insert(bgIdx >= 0 ? bgIdx + 1 : 0, customBg);
+        }
+        customBg.SetOrAddProperty("ControlName", "ImagePanel");
+        customBg.SetOrAddProperty("fieldName", "CustomMenuBackground");
+        customBg.SetOrAddProperty("xpos", "0");
+        customBg.SetOrAddProperty("ypos", "0");
+        customBg.SetOrAddProperty("zpos", "-198");
+        customBg.SetOrAddProperty("wide", "f0");
+        customBg.SetOrAddProperty("tall", "480");
+        customBg.SetOrAddProperty("visible", "1");
+        customBg.SetOrAddProperty("enabled", "1");
+        customBg.SetOrAddProperty("scaleImage", "1");
+        customBg.SetOrAddProperty("image", hudRelativeImageRef);
+        customBg.SetOrAddProperty("mouseinputenabled", "0");
+        return customBg;
+    }
+
+    private static void HidePanelOffscreen(VdfSectionNode? panel)
+    {
+        if (panel == null) return;
+        panel.SetOrAddProperty("visible", "0");
+        panel.SetOrAddProperty("enabled", "0");
+        panel.SetOrAddProperty("xpos", "9999");
+        panel.SetOrAddProperty("ypos", "9999");
+        panel.SetOrAddProperty("wide", "0");
+        panel.SetOrAddProperty("tall", "0");
+    }
+
+    private static void SetSchemeColorTokenAlphaZero(string projectRoot, string tokenName)
+    {
+        var colorsPath = Path.Combine(projectRoot, "resource", "clientscheme_colors.res");
+        if (!File.Exists(colorsPath)) return;
+        var doc = VdfParser.ParseFile(colorsPath);
+        var colors = doc.PrimarySection?.FindSection("Colors");
+        var prop = colors?.FindProperties(tokenName).FirstOrDefault();
+        if (colors == null || prop == null) return;
+        colors.SetOrAddProperty(prop.Key, "0 0 0 0", prop.Condition);
+        File.WriteAllText(colorsPath, doc.ToText());
     }
 
     public static string SanitizeAssetName(string raw)
