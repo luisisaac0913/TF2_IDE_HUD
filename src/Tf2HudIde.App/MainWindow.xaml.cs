@@ -338,6 +338,7 @@ public partial class MainWindow : Window
         ModelStudio3DView.Visibility = Visibility.Collapsed;
 
         bool kfHealed = HudUnifiedBlocksService.RepairOffscreenKillfeedIfBroken(rootPath, _aspectRatio);
+        if (kfHealed) SyncActiveHudToTf2CustomIfCopied();
 
         RefreshSchemeAndFiles();
         Wireframe.LoadProjectAssets(_activeProjectRoot);
@@ -670,6 +671,7 @@ public partial class MainWindow : Window
         _undoStack.EnsureInitialized(fullPath, raw);
         CodeEditor.Text = raw;
         SetDirty(false);
+        SyncActiveHudToTf2CustomIfCopied();
         UpdateModifiedBadge();
         UpdateUndoRedoButtons();
 
@@ -1996,6 +1998,7 @@ public partial class MainWindow : Window
             HudEffectMetersService.SyncAllMetersFromBase(_activeProjectRoot);
         SyncActiveHudToTf2CustomIfCopied();
         SetDirty(false);
+        SyncActiveHudToTf2CustomIfCopied();
         UpdateModifiedBadge();
         UpdateActiveTreeNodeModifiedFlag();
 
@@ -2553,6 +2556,7 @@ public partial class MainWindow : Window
         _activeVdfDoc = VdfParser.Parse(updated, _activeFilePath);
         UpdateUndoRedoButtons();
         SetDirty(false);
+        SyncActiveHudToTf2CustomIfCopied();
         UpdateModifiedBadge();
         UpdateActiveTreeNodeModifiedFlag();
         RefreshWireframeAndDiagnostics();
@@ -3252,6 +3256,7 @@ public partial class MainWindow : Window
         }
 
         SetDirty(false);
+        SyncActiveHudToTf2CustomIfCopied();
         UpdateModifiedBadge();
         UpdateActiveTreeNodeModifiedFlag();
         UpdateUndoRedoButtons();

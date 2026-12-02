@@ -841,6 +841,124 @@ public partial class MainWindow
                 "Mover en 12 zonas + Checkbox Visibilidad + Ocultos/Elementos + Barra Flotante + Killfeed",
                 zonesMovedOk == 12 && checkTurnedOff && showHiddenRevealsIt && restoredFromLayers && floatingFitsInside && linterCaughtKf && healedKf && kfOnScreen,
                 $"Zonas={zonesMovedOk}/12 ({string.Join(";", failedMoves)}), VisOff={checkTurnedOff}, ShowHidden={showHiddenRevealsIt}, Layers={restoredFromLayers}, BarFits={floatingFitsInside}, KfLint={linterCaughtKf}, KfHeal={healedKf}, KfOk={kfOnScreen}");
+
+            // =========================================================================
+            // FASE 14 & 15: AUDITORÍA CON PUNTERO REAL (HitTest + Arrastre + CheckBox) EN 13 ZONAS
+            // =========================================================================
+            static SolvedControlBox? FindAbsRec(IReadOnlyList<SolvedControlBox> list, string key, double px, double py)
+            {
+                foreach (var item in list)
+                {
+                    if (string.Equals(item.SectionKey, key, StringComparison.OrdinalIgnoreCase))
+                        return item with { X = px + item.X, Y = py + item.Y };
+                    if (item.Children.Count > 0)
+                    {
+                        var ch = FindAbsRec(item.Children, key, px + item.X, py + item.Y);
+                        if (ch != null) return ch;
+                    }
+                }
+                return null;
+            }
+
+            async Task<(int TotalTested, int MovedOk, List<string> Fails)> AuditRealPointerZonesAsync(string projectRoot)
+            {
+                LoadProject(projectRoot, HudEditorMode.BasicVisual);
+                await WaitForUiRenderAsync();
+
+                var fails = new List<string>();
+                int movedOk = 0;
+                int totalTested = 0;
+
+                foreach (var (zBtn, zName) in zoneMoveTargets.Prepend((ZoneAllBtn, "TodoHUD")))
+                {
+                    ClickToggle(zBtn, true);
+                    await WaitForUiRenderAsync();
+
+                    var candidates = Wireframe.SceneBoxes
+                        .Where(b => b.Visible && b.Width < 700 && b.Height < 420 && b.X >= -20 && b.Y >= -20 && b.X < 840 && b.Y < 470 && !b.SectionKey.Equals("Background", StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+
+                    foreach (var box in candidates)
+                    {
+                        var pt = Wireframe.GetScreenPointForBox(box.SectionKey);
+                        if (pt == null) continue;
+                        totalTested++;
+
+                        var preHit = Wireframe.SimulateRealPointerDrag(pt.Value, pt.Value);
+                        if (preHit == null)
+                        {
+                            fails.Add($"{zName}/{box.SectionKey}:miss");
+                            continue;
+                        }
+                        var hitAbsBefore = FindAbsRec(Wireframe.SceneBoxes, preHit.SectionKey, 0, 0);
+                        double origHitX = hitAbsBefore?.X ?? preHit.X;
+                        double origHitY = hitAbsBefore?.Y ?? preHit.Y;
+
+                        double stepX = origHitX + (hitAbsBefore?.Width ?? preHit.Width) > 760 ? -18 : 18;
+                        double stepY = origHitY + (hitAbsBefore?.Height ?? preHit.Height) > 440 ? -12 : 12;
+                        var hit = Wireframe.SimulateRealPointerDrag(pt.Value, new Point(pt.Value.X + stepX, pt.Value.Y + stepY));
+                        await WaitForUiRenderAsync();
+
+                        if (hit == null)
+                        {
+                            fails.Add($"{zName}/{box.SectionKey}:missDrag");
+                            continue;
+                        }
+
+                        var after = FindAbsRec(Wireframe.SceneBoxes, hit.SectionKey, 0, 0);
+                        bool movedByPointer = after != null && (Math.Abs(after.X - origHitX) > 1.0 || Math.Abs(after.Y - origHitY) > 1.0);
+                        if (InspectorForm.Visibility == Visibility.Visible && InspBasicVisible.IsChecked == true)
+                        {
+                            var visAutomation = new System.Windows.Automation.Peers.CheckBoxAutomationPeer(InspBasicVisible)
+                                .GetPattern(System.Windows.Automation.Peers.PatternInterface.Toggle) as System.Windows.Automation.Provider.IToggleProvider;
+                            visAutomation?.Toggle();
+                            await WaitForUiRenderAsync();
+                            bool stillChecked = InspBasicVisible.IsChecked == true;
+                            if (InspBasicVisible.IsChecked == false)
+                            {
+                                visAutomation?.Toggle();
+                                await WaitForUiRenderAsync();
+                            }
+                            if (stillChecked)
+                                fails.Add($"{zName}/{hit.SectionKey}:chkStuck");
+                        }
+
+                        if (movedByPointer) movedOk++;
+                        else fails.Add($"{zName}/{hit.SectionKey}:noMove({origHitX:0},{origHitY:0}->{after?.X:0},{after?.Y:0})");
+                    }
+                }
+                return (totalTested, movedOk, fails);
+            }
+
+            var (pointerTotalTested, pointerMovedOk, pointerFails) = await AuditRealPointerZonesAsync(hudPath);
+            Log("Auditoría Puntero Real",
+                "HitTest real + Arrastre con mouse + Toggle Visibilidad en 13 vistas",
+                pointerTotalTested > 0 && pointerFails.Count == 0,
+                $"Tested={pointerTotalTested}, MovedOk={pointerMovedOk}, Fails=[{string.Join(", ", pointerFails)}]");
+
+            var userMiHudSrc = !string.IsNullOrWhiteSpace(_baseTemplateRoot)
+                ? Path.GetFullPath(Path.Combine(_baseTemplateRoot, "..", "..", "projects", "mi-tf2hud"))
+                : null;
+            var cloneMiHud = Path.Combine(simRoot, "CloneMiTf2Hud");
+            if (!string.IsNullOrWhiteSpace(userMiHudSrc) && Directory.Exists(userMiHudSrc))
+            {
+                CopyDirectoryFiltered(userMiHudSrc, cloneMiHud);
+                LoadProject(cloneMiHud, HudEditorMode.BasicVisual);
+                ClickToggle(ZoneKillfeedBtn, true);
+                await WaitForUiRenderAsync();
+                var userKfInit = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase));
+                bool userKfVisible = userKfInit != null && userKfInit.Visible && userKfInit.X >= 0 && userKfInit.X + userKfInit.Width <= VguiLayoutSolver.GetVirtualWidth(_aspectRatio) + 2;
+
+                var (uTotal, uOk, uFails) = await AuditRealPointerZonesAsync(cloneMiHud);
+                ClickToggle(ZoneKillfeedBtn, true);
+                await WaitForUiRenderAsync();
+                var userKfAfter = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase));
+                bool userKfStillOnScreen = userKfAfter != null && userKfAfter.Visible && userKfAfter.X >= 0 && userKfAfter.X + userKfAfter.Width <= VguiLayoutSolver.GetVirtualWidth(_aspectRatio) + 2;
+                Log("HUD Real Usuario (Clon)",
+                    "Puntero real + CheckBox en 13 vistas + Killfeed en pantalla sobre copia de mi-tf2hud",
+                    uTotal > 0 && uFails.Count == 0 && userKfVisible && userKfStillOnScreen,
+                    $"Tested={uTotal}, MovedOk={uOk}, KfInit={userKfVisible}, KfAfter={userKfStillOnScreen}, Fails=[{string.Join(", ", uFails)}]");
+            }
         }
         catch (Exception ex)
         {
@@ -850,6 +968,7 @@ public partial class MainWindow
         {
             _projectManager?.RemoveFromRecent(hudPath);
             _projectManager?.RemoveFromRecent(Path.Combine(simRoot, "Sim3DPyroMod"));
+            _projectManager?.RemoveFromRecent(Path.Combine(simRoot, "CloneMiTf2Hud"));
             var snapsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tf2HudIde", "snapshots");
             if (Directory.Exists(snapsRoot))
             {
@@ -952,5 +1071,21 @@ public partial class MainWindow
             File.Delete(file);
         }
         Directory.Delete(rootDir, false);
+    }
+
+    private static void CopyDirectoryFiltered(string sourceDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (var file in Directory.GetFiles(sourceDir))
+        {
+            var name = Path.GetFileName(file);
+            File.Copy(file, Path.Combine(destDir, name), overwrite: true);
+        }
+        foreach (var dir in Directory.GetDirectories(sourceDir))
+        {
+            var name = Path.GetFileName(dir);
+            if (name.Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+            CopyDirectoryFiltered(dir, Path.Combine(destDir, name));
+        }
     }
 }

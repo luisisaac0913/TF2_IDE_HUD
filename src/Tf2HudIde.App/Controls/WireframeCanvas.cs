@@ -1310,11 +1310,52 @@ public sealed class WireframeCanvas : FrameworkElement
         InvalidateVisual();
     }
 
+    public Point? GetScreenPointForBox(string sectionKey)
+    {
+        if (_scale <= 0) return null;
+        static SolvedControlBox? FindAbs(IReadOnlyList<SolvedControlBox> list, string key, double px, double py)
+        {
+            foreach (var b in list)
+            {
+                if (string.Equals(b.SectionKey, key, StringComparison.OrdinalIgnoreCase))
+                    return b with { X = px + b.X, Y = py + b.Y };
+                if (b.Children.Count > 0)
+                {
+                    var ch = FindAbs(b.Children, key, px + b.X, py + b.Y);
+                    if (ch != null) return ch;
+                }
+            }
+            return null;
+        }
+        var found = FindAbs(_boxes, sectionKey, 0, 0);
+        if (found == null) return null;
+        double safeOffsetX = found.Width <= 4
+            ? found.Width * 0.5
+            : Math.Min(Math.Max(4, found.Width * 0.5), found.Width - 2);
+        double safeOffsetY = found.Height <= 4
+            ? found.Height * 0.5
+            : Math.Min(Math.Max(4, found.Height * 0.5), found.Height - 2);
+        return new Point(
+            _viewportRect.X + (found.X + safeOffsetX) * _scale,
+            _viewportRect.Y + (found.Y + safeOffsetY) * _scale);
+    }
+
+    public SolvedControlBox? SimulateRealPointerDrag(Point startScreen, Point endScreen, bool shiftHeld = false)
+    {
+        var hit = HandlePointerDown(startScreen, shiftHeld, spaceDown: false, fromRealMouse: false);
+        HandlePointerMove(endScreen);
+        HandlePointerUp(endScreen, fromRealMouse: false);
+        return hit;
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        var pt = e.GetPosition(this);
+        HandlePointerMove(e.GetPosition(this));
+    }
 
+    private void HandlePointerMove(Point pt)
+    {
         if (_dragMode == DragMode.Pan)
         {
             _panOffset = new Point(_panStartOffset.X + (pt.X - _dragStartMouse.X), _panStartOffset.Y + (pt.Y - _dragStartMouse.Y));
@@ -1339,6 +1380,8 @@ public sealed class WireframeCanvas : FrameworkElement
         {
             double dx = (pt.X - _dragStartMouse.X) / _scale;
             double dy = (pt.Y - _dragStartMouse.Y) / _scale;
+            if (Math.Abs(dx) <= 0.5 && Math.Abs(dy) <= 0.5)
+                return;
 
             if (_dragMode == DragMode.Move)
             {
@@ -1371,19 +1414,26 @@ public sealed class WireframeCanvas : FrameworkElement
     {
         base.OnMouseLeftButtonDown(e);
         Focus();
-        var pt = e.GetPosition(this);
-        if (Keyboard.IsKeyDown(Key.Space))
+        HandlePointerDown(
+            e.GetPosition(this),
+            Keyboard.Modifiers.HasFlag(ModifierKeys.Shift),
+            Keyboard.IsKeyDown(Key.Space),
+            fromRealMouse: true);
+    }
+
+    private SolvedControlBox? HandlePointerDown(Point pt, bool shiftHeld, bool spaceDown, bool fromRealMouse)
+    {
+        if (spaceDown)
         {
             _dragMode = DragMode.Pan;
             _dragStartMouse = pt;
             _panStartOffset = _panOffset;
             Cursor = Cursors.ScrollAll;
-            CaptureMouse();
-            return;
+            if (fromRealMouse) CaptureMouse();
+            return null;
         }
 
         var hit = HitTestBox(pt, out bool onResizeHandle);
-        bool shiftHeld = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
         bool hitIsFullScreenContainer = hit != null && hit.Width >= vw * 0.92 && hit.Height >= 440;
 
@@ -1392,11 +1442,11 @@ public sealed class WireframeCanvas : FrameworkElement
             if (!_selectedKeys.Add(hit.SectionKey))
                 _selectedKeys.Remove(hit.SectionKey);
             _selectedKey = _selectedKeys.LastOrDefault();
-            var multiList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+            var multiList = CollectSelectedBoxes(hit);
             BoxSelected?.Invoke(this, multiList.LastOrDefault());
             MultiSelectionChanged?.Invoke(this, multiList);
             InvalidateVisual();
-            return;
+            return hit;
         }
 
         // Empty canvas OR full-screen container -> start Blue Marquee Box Selection
@@ -1414,9 +1464,9 @@ public sealed class WireframeCanvas : FrameworkElement
                 _selectedKeys.Clear();
                 _selectedKey = null;
             }
-            CaptureMouse();
+            if (fromRealMouse) CaptureMouse();
             InvalidateVisual();
-            return;
+            return hit;
         }
 
         // Clicking an element already in a multi-selection preserves all selected items so user can drag them together
@@ -1428,7 +1478,7 @@ public sealed class WireframeCanvas : FrameworkElement
         }
 
         _selectedKey = hit.SectionKey;
-        var currentSelectedBoxes = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+        var currentSelectedBoxes = CollectSelectedBoxes(hit);
         BoxSelected?.Invoke(this, hit);
         MultiSelectionChanged?.Invoke(this, currentSelectedBoxes);
 
@@ -1441,8 +1491,32 @@ public sealed class WireframeCanvas : FrameworkElement
         _dragMode = onResizeHandle ? DragMode.Resize : DragMode.Move;
 
         BuildDragSiblings(hit);
-        CaptureMouse();
+        if (fromRealMouse) CaptureMouse();
         InvalidateVisual();
+        return hit;
+    }
+
+    private List<SolvedControlBox> CollectSelectedBoxes(SolvedControlBox? fallbackHit = null)
+    {
+        var result = new List<SolvedControlBox>();
+        void Collect(IReadOnlyList<SolvedControlBox> list, double px, double py)
+        {
+            foreach (var b in list)
+            {
+                if (_selectedKeys.Contains(b.SectionKey))
+                {
+                    result.Add((px != 0 || py != 0)
+                        ? b with { X = px + b.X, Y = py + b.Y, ParentOffsetX = px, ParentOffsetY = py }
+                        : b);
+                }
+                if (b.Children.Count > 0)
+                    Collect(b.Children, px + b.X, py + b.Y);
+            }
+        }
+        Collect(_boxes, 0, 0);
+        if (result.Count == 0 && fallbackHit != null && _selectedKeys.Contains(fallbackHit.SectionKey))
+            result.Add(fallbackHit);
+        return result;
     }
 
     private void BuildDragSiblings(SolvedControlBox anchor)
@@ -1517,11 +1591,16 @@ public sealed class WireframeCanvas : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        HandlePointerUp(e.GetPosition(this), fromRealMouse: true);
+    }
+
+    private void HandlePointerUp(Point pt, bool fromRealMouse)
+    {
         if (_dragMode == DragMode.Pan)
         {
             _dragMode = DragMode.None;
             Cursor = Cursors.Arrow;
-            ReleaseMouseCapture();
+            if (fromRealMouse) ReleaseMouseCapture();
             return;
         }
 
@@ -1548,20 +1627,19 @@ public sealed class WireframeCanvas : FrameworkElement
             else
             {
                 UpdateMarqueeSelectedKeys(_marqueeRect);
-                var selectedList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+                var selectedList = CollectSelectedBoxes();
                 BoxSelected?.Invoke(this, selectedList.FirstOrDefault());
                 MultiSelectionChanged?.Invoke(this, selectedList);
             }
             _marqueeRect = Rect.Empty;
             _marqueeContainerFallback = null;
-            ReleaseMouseCapture();
+            if (fromRealMouse) ReleaseMouseCapture();
             InvalidateVisual();
             return;
         }
 
         if (_dragMode != DragMode.None && _dragBox != null)
         {
-            var pt = e.GetPosition(this);
             double dx = (pt.X - _dragStartMouse.X) / _scale;
             double dy = (pt.Y - _dragStartMouse.Y) / _scale;
 
@@ -1581,7 +1659,7 @@ public sealed class WireframeCanvas : FrameworkElement
 
                 if (_dragMode == DragMode.Move && _selectedKeys.Count > 1)
                 {
-                    var movedList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+                    var movedList = CollectSelectedBoxes();
                     MultiBoxesMoved?.Invoke(this, (movedList, nx - _dragOrigX, ny - _dragOrigY));
                 }
                 else
@@ -1589,11 +1667,18 @@ public sealed class WireframeCanvas : FrameworkElement
                     BoxGeometryCommitted?.Invoke(this, (_dragBox, nx, ny, nw, nh));
                 }
             }
+            else
+            {
+                // Restore original coordinates in case a sub-threshold drag touched temp boxes
+                UpdateTempGeometry(_dragBox.SectionKey, _dragOrigX, _dragOrigY, _dragOrigW, _dragOrigH, _dragBox.SourceFilePath);
+                foreach (var sib in _dragGroupSiblings)
+                    UpdateTempPositionOnly(sib.SectionKey, sib.OrigX, sib.OrigY, sib.SourceFile);
+            }
         }
         _dragMode = DragMode.None;
         _dragBox = null;
         _snapLineX = _snapLineY = null;
-        ReleaseMouseCapture();
+        if (fromRealMouse) ReleaseMouseCapture();
         InvalidateVisual();
     }
 
@@ -1796,13 +1881,19 @@ public sealed class WireframeCanvas : FrameworkElement
             if (!_showHidden && (!b.Visible || b.Alpha == 0 || isOffscreen))
                 continue;
 
-            if (b.Children.Count > 0)
+            if (b.Children.Count > 0 && !b.ControlName.Contains("Button", StringComparison.OrdinalIgnoreCase))
             {
-                var childHit = HitTestRecursive(b.Children, absX, absY, pt, vw, ref fallbackContainer, ref fallbackShadow, out bool childResize);
-                if (childHit != null)
+                var filteredKids = b.Children.Where(c =>
+                    !c.SectionKey.Equals("SubImage", StringComparison.OrdinalIgnoreCase) &&
+                    !c.SectionKey.Equals("SubButton", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (filteredKids.Count > 0)
                 {
-                    onResizeHandle = childResize;
-                    return childHit;
+                    var childHit = HitTestRecursive(filteredKids, absX, absY, pt, vw, ref fallbackContainer, ref fallbackShadow, out bool childResize);
+                    if (childHit != null)
+                    {
+                        onResizeHandle = childResize;
+                        return childHit;
+                    }
                 }
             }
 
@@ -1812,9 +1903,10 @@ public sealed class WireframeCanvas : FrameworkElement
                 Math.Max(8, b.Width * _scale),
                 Math.Max(8, b.Height * _scale));
 
-            if (string.Equals(b.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(b.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase) &&
+                rect.Width >= 26 && rect.Height >= 24)
             {
-                var handle = new Rect(rect.Right - 8, rect.Bottom - 8, 14, 14);
+                var handle = new Rect(rect.Right - 4, rect.Bottom - 4, 10, 10);
                 if (handle.Contains(pt))
                 {
                     onResizeHandle = true;
@@ -1828,6 +1920,7 @@ public sealed class WireframeCanvas : FrameworkElement
                     ? b with { X = absX, Y = absY, ParentOffsetX = parentX, ParentOffsetY = parentY }
                     : b;
                 bool isContainerWrapper = (b.Width >= vw * 0.92 && b.Height >= 440) ||
+                                          (b.Width >= 460 && b.Height >= 340 && string.IsNullOrWhiteSpace(b.LabelText)) ||
                                           (b.Children.Count > 0 && b.Width >= 260 && b.Height >= 200 &&
                                            string.IsNullOrWhiteSpace(b.LabelText) && string.IsNullOrWhiteSpace(b.ImagePath));
                 if (isContainerWrapper)

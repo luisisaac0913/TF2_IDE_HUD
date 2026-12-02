@@ -193,8 +193,10 @@ public static class HudControlGrouping
 
             if (key.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase))
             {
-                nextX = Math.Clamp(nextX, -(w - 180.0), effParentW - 80.0);
-                nextY = Math.Clamp(nextY, 0.0, effParentH - 40.0);
+                double minX = Math.Min(0.0, 240.0 - w);
+                double maxX = Math.Max(minX, effParentW - w);
+                nextX = Math.Clamp(nextX, minX, maxX);
+                nextY = Math.Clamp(nextY, 0.0, Math.Max(0.0, effParentH - 40.0));
             }
 
             if (hasPin)
