@@ -83,11 +83,9 @@ public partial class MainWindow : Window
     private readonly Tf2NetConClient _netCon = new();
     private readonly DocumentUndoStack _undoStack = new();
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2.6) };
-    private readonly DispatcherTimer _animSimTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly MediaPlayer _wavPlayer = new();
-    private double _animSimElapsed;
-    private string? _animPreviewColorRgba;
-    private HudAnimationsDocument? _simAnimDoc;
+    private AnimSimulatorWindow? _animWindow;
+    private List<SolvedControlBox> _multiSelectedBoxes = [];
     private string _ideRoot = string.Empty;
     private string _baseTemplateRoot = string.Empty;
     private string _activeProjectRoot = string.Empty;
@@ -128,6 +126,7 @@ public partial class MainWindow : Window
 
         CodeEditor.TextModified += CodeEditor_TextModified;
         Wireframe.BoxSelected += Wireframe_BoxSelected;
+        Wireframe.MultiSelectionChanged += Wireframe_MultiSelectionChanged;
         Wireframe.BoxGeometryCommitted += Wireframe_BoxGeometryCommitted;
         Wireframe.MultiBoxesMoved += Wireframe_MultiBoxesMoved;
         Wireframe.ZoomChanged += (_, z) => ZoomResetBtn.Content = $"Zoom: {(int)Math.Round(z * 100)}%";
@@ -159,18 +158,6 @@ public partial class MainWindow : Window
         });
         _netCon.LogReceived += line => Dispatcher.Invoke(() => AppendNetConLog(line));
         _toastTimer.Tick += (_, _) => HideToast();
-        _animSimTimer.Tick += AnimSimTimer_Tick;
-
-        SimAnimEventCombo.ItemsSource = HudAnimationSimulator.SupportedEvents
-            .Select(e => e.DisplayName).ToList();
-        SimAnimEventCombo.SelectedIndex = 0;
-        SimAnimSpeedCombo.ItemsSource = new[] { "0.5x", "1.0x", "1.5x", "2.0x" };
-        SimAnimSpeedCombo.SelectedIndex = 1;
-        SimAnimColorPicker.ColorPicked += (_, rgba) =>
-        {
-            _animPreviewColorRgba = rgba;
-            EvaluateCurrentAnimFrame();
-        };
 
         var tfDir = VpkArchiveReader.ResolveTf2Dir();
         Tf2DirBox.Text = string.IsNullOrEmpty(tfDir) ? VpkArchiveReader.DefaultTf2Dir : tfDir;
@@ -292,7 +279,7 @@ public partial class MainWindow : Window
         AnimTimeline.Visibility = Visibility.Collapsed;
         Wireframe.Visibility = Visibility.Visible;
         Wireframe.SelectedKey = null;
-        StopLiveAnimationSimulation();
+        _animWindow?.StopSimulation();
         Wireframe.SetScene([], null, _aspectRatio);
         SetDirty(false);
         ModifiedVsBasePill.Visibility = Visibility.Collapsed;
@@ -332,7 +319,7 @@ public partial class MainWindow : Window
 
         RefreshSchemeAndFiles();
         Wireframe.LoadProjectAssets(_activeProjectRoot);
-        ReloadSimAnimDocument();
+        _animWindow?.ReloadDocument();
         BuildGuidePanel();
         BuildQuickTokensPanel();
         RefreshDeployStatus();
@@ -361,7 +348,6 @@ public partial class MainWindow : Window
         BottomRow.Height = isBasic ? new GridLength(0) : new GridLength(170);
 
         // Hide advanced clutter in BasicVisual mode
-        AdvancedCanvasControls.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
         AdvancedFileActions.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
         AdvancedDeployToolsCard.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
         NavExplorer.Visibility = isBasic ? Visibility.Collapsed : Visibility.Visible;
@@ -398,7 +384,7 @@ public partial class MainWindow : Window
         else
         {
             _isCompositeHudView = false;
-            Wireframe.MockInGame = MockToggleBtn.IsChecked == true;
+            Wireframe.MockInGame = MenuMockInGame.IsChecked;
             SetViewMode("Split");
             if (!string.IsNullOrEmpty(_activeProjectRoot))
             {
@@ -849,25 +835,47 @@ public partial class MainWindow : Window
         _activeVdfDoc = VdfParser.Parse(raw, box.SourceFilePath);
     }
 
+    private void Wireframe_MultiSelectionChanged(object? sender, IReadOnlyList<SolvedControlBox> boxes)
+    {
+        _multiSelectedBoxes = [.. boxes];
+        if (_multiSelectedBoxes.Count > 1 && InspectorForm.Visibility == Visibility.Visible)
+        {
+            InspControlTitle.Text = $"{_multiSelectedBoxes.Count} elementos seleccionados";
+            InspControlClass.Text = "Arrastra cualquiera, usa flechas o alínea en grupo";
+        }
+    }
+
     private void Wireframe_BoxSelected(object? sender, SolvedControlBox? box)
     {
         _selectedBox = box;
         if (box == null)
         {
+            _multiSelectedBoxes.Clear();
             ShowInspectorEmpty();
             return;
         }
+
+        if (!_multiSelectedBoxes.Any(b => b.SectionKey.Equals(box.SectionKey, StringComparison.OrdinalIgnoreCase)))
+            _multiSelectedBoxes = [box];
 
         EnsureActiveDocForBox(box);
 
         InspectorEmptyCard.Visibility = Visibility.Collapsed;
         InspectorForm.Visibility = Visibility.Visible;
-        InspControlTitle.Text = _editorMode == HudEditorMode.BasicVisual
-            ? HudControlGrouping.GetFriendlyName(box.SectionKey, box.FieldName)
-            : box.FieldName;
-        InspControlClass.Text = _editorMode == HudEditorMode.BasicVisual
-            ? (Path.GetFileName(box.SourceFilePath ?? _activeRelativePath ?? string.Empty))
-            : (string.IsNullOrEmpty(box.ControlName) ? "VGUI Section" : box.ControlName);
+        if (_multiSelectedBoxes.Count > 1)
+        {
+            InspControlTitle.Text = $"{_multiSelectedBoxes.Count} elementos seleccionados";
+            InspControlClass.Text = "Arrastra cualquiera, usa flechas o alínea en grupo";
+        }
+        else
+        {
+            InspControlTitle.Text = _editorMode == HudEditorMode.BasicVisual
+                ? HudControlGrouping.GetFriendlyName(box.SectionKey, box.FieldName)
+                : box.FieldName;
+            InspControlClass.Text = _editorMode == HudEditorMode.BasicVisual
+                ? (Path.GetFileName(box.SourceFilePath ?? _activeRelativePath ?? string.Empty))
+                : (string.IsNullOrEmpty(box.ControlName) ? "VGUI Section" : box.ControlName);
+        }
         InspInheritedBadge.Visibility = _editorMode == HudEditorMode.AdvancedCode && box.IsInheritedFromBase
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -2025,14 +2033,6 @@ public partial class MainWindow : Window
 
     private void ScenePopoverBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (ScenePopoverBtn.IsChecked == true)
-            AnimPopoverBtn.IsChecked = false;
-    }
-
-    private void AnimPopoverBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (AnimPopoverBtn.IsChecked == true)
-            ScenePopoverBtn.IsChecked = false;
     }
 
     private void CloseCanvasPopups_Click(object sender, RoutedEventArgs e) => CloseCanvasPopups();
@@ -2040,17 +2040,16 @@ public partial class MainWindow : Window
     private void CloseCanvasPopups()
     {
         ScenePopoverBtn.IsChecked = false;
-        AnimPopoverBtn.IsChecked = false;
     }
 
     private void MainWindow_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (ScenePopoverBtn.IsChecked != true && AnimPopoverBtn.IsChecked != true) return;
+        if (ScenePopoverBtn.IsChecked != true) return;
         if (e.OriginalSource is not DependencyObject d) return;
 
-        // Clicks inside a Popup (ScenePopup/AnimPopup/ComboBox/ColorPicker) live in another PresentationSource
+        // Clicks inside a Popup (ScenePopup/ComboBox/ColorPicker) live in another PresentationSource
         if (PresentationSource.FromDependencyObject(d) != PresentationSource.FromVisual(this)) return;
-        if (IsVisualDescendant(d, ScenePopoverBtn) || IsVisualDescendant(d, AnimPopoverBtn)) return;
+        if (IsVisualDescendant(d, ScenePopoverBtn)) return;
 
         CloseCanvasPopups();
     }
@@ -2132,115 +2131,38 @@ public partial class MainWindow : Window
         ShowToast($"Ruta TF2 configurada: {chosen}", ToastKind.Success);
     }
 
-    private string GetSelectedAnimEventName()
+    private AnimSimulatorWindow EnsureAnimSimulatorWindow()
     {
-        int idx = SimAnimEventCombo.SelectedIndex;
-        if (idx >= 0 && idx < HudAnimationSimulator.SupportedEvents.Length)
-            return HudAnimationSimulator.SupportedEvents[idx].EventName;
-        return HudAnimationSimulator.SupportedEvents[0].EventName;
+        if (_animWindow == null || !_animWindow.IsLoaded)
+        {
+            _animWindow = new AnimSimulatorWindow(
+                () => _activeProjectRoot,
+                () => _schemeIndex,
+                (frame, label) => Wireframe.SetAnimationFrame(frame, label),
+                evName =>
+                {
+                    RefreshAfterTokenEdit("scripts/toonhudanimations.txt");
+                    ShowToast($"Animación {evName} guardada en toonhudanimations.txt", ToastKind.Success);
+                })
+            {
+                Owner = this
+            };
+            _animWindow.Closed += (_, _) => _animWindow = null;
+        }
+        return _animWindow;
     }
 
-    private double GetSelectedAnimSpeed()
-    {
-        var raw = (SimAnimSpeedCombo.SelectedItem as string ?? "1.0x").TrimEnd('x', 'X');
-        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double mult)
-            ? Math.Clamp(mult, 0.25, 4.0)
-            : 1.0;
-    }
-
-    private void ReloadSimAnimDocument()
+    private void OpenAnimSimulator_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_activeProjectRoot))
         {
-            _simAnimDoc = null;
+            ShowToast("Abre o crea primero un HUD para simular animaciones", ToastKind.Warning);
             return;
         }
-        var animPath = Path.Combine(_activeProjectRoot, "scripts", "toonhudanimations.txt");
-        _simAnimDoc = File.Exists(animPath) ? HudAnimationsParser.ParseFile(animPath) : null;
-        SyncSimAnimColorPickerFromDoc();
-    }
-
-    private void SyncSimAnimColorPickerFromDoc()
-    {
-        if (_simAnimDoc == null) return;
-        var (targetVal, _) = HudAnimationSimulator.ReadPrimaryVisualSettings(_simAnimDoc, GetSelectedAnimEventName());
-        _animPreviewColorRgba = null;
-        SimAnimColorPicker.SetValueFromVdf(targetVal, _schemeIndex, allowTokenSelection: false);
-    }
-
-    private void SimAnimEventCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        _animSimElapsed = 0;
-        SyncSimAnimColorPickerFromDoc();
-        if (SimAnimPlayBtn.IsChecked == true)
-            EvaluateCurrentAnimFrame();
-    }
-
-    private void SimAnimPlay_Click(object sender, RoutedEventArgs e)
-    {
-        if (SimAnimPlayBtn.IsChecked == true)
-        {
-            ReloadSimAnimDocument();
-            _animSimElapsed = 0;
-            SimAnimPlayBtn.Content = "⏹ Detener";
-            _animSimTimer.Start();
-            EvaluateCurrentAnimFrame();
-        }
-        else
-        {
-            StopLiveAnimationSimulation();
-        }
-    }
-
-    private void StopLiveAnimationSimulation()
-    {
-        _animSimTimer.Stop();
-        if (SimAnimPlayBtn != null)
-        {
-            SimAnimPlayBtn.IsChecked = false;
-            SimAnimPlayBtn.Content = "▶ Simular";
-        }
-        Wireframe.SetAnimationFrame(null, null);
-    }
-
-    private void AnimSimTimer_Tick(object? sender, EventArgs e)
-    {
-        _animSimElapsed += 0.033 * GetSelectedAnimSpeed();
-        EvaluateCurrentAnimFrame();
-    }
-
-    private void EvaluateCurrentAnimFrame()
-    {
-        if (_simAnimDoc == null) return;
-        var evName = GetSelectedAnimEventName();
-        (byte R, byte G, byte B, byte A)? colorOv = null;
-        if (!string.IsNullOrWhiteSpace(_animPreviewColorRgba) &&
-            SchemeIndexer.TryParseRgba(_animPreviewColorRgba, out byte r, out byte g, out byte b, out byte a))
-        {
-            colorOv = (r, g, b, a);
-        }
-
-        var frame = HudAnimationSimulator.Evaluate(_simAnimDoc, _schemeIndex, evName, _animSimElapsed, colorOv);
-        Wireframe.SetAnimationFrame(frame, evName);
-    }
-
-    private void SimAnimSave_Click(object sender, RoutedEventArgs e)
-    {
-        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
-        var animPath = Path.Combine(_activeProjectRoot, "scripts", "toonhudanimations.txt");
-        var evName = GetSelectedAnimEventName();
-        var speed = GetSelectedAnimSpeed();
-        bool saved = HudAnimationSimulator.UpdateEventColorAndSpeed(animPath, evName, _animPreviewColorRgba, speed);
-        if (!saved)
-        {
-            ShowToast("Cambia primero el color o velocidad de la animación", ToastKind.Info);
-            return;
-        }
-
-        SimAnimSpeedCombo.SelectedIndex = 1; // reset relative speed multiplier back to 1.0x
-        ReloadSimAnimDocument();
-        RefreshAfterTokenEdit("scripts/toonhudanimations.txt");
-        ShowToast($"Animación {evName} guardada en toonhudanimations.txt", ToastKind.Success);
+        var win = EnsureAnimSimulatorWindow();
+        win.ReloadDocument();
+        win.Show();
+        win.Activate();
     }
 
     private void RestoreSingleElement_Click(object sender, RoutedEventArgs e)
@@ -2383,7 +2305,35 @@ public partial class MainWindow : Window
 
     private void QuickAlign_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedBox == null || sender is not Button btn || btn.Tag is not string align) return;
+        if (sender is not Button btn || btn.Tag is not string align) return;
+
+        if (_multiSelectedBoxes.Count > 1)
+        {
+            double vwM = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+            double vhM = VguiLayoutSolver.VirtualHeight;
+            double minX = _multiSelectedBoxes.Min(b => b.X);
+            double minY = _multiSelectedBoxes.Min(b => b.Y);
+            double maxR = _multiSelectedBoxes.Max(b => b.X + b.Width);
+            double maxB = _multiSelectedBoxes.Max(b => b.Y + b.Height);
+            double gw = maxR - minX;
+            double gh = maxB - minY;
+
+            (double tgtX, double tgtY) = align switch
+            {
+                "TopLeft" => (24.0, 24.0),
+                "Center" => ((vwM - gw) / 2.0, (vhM - gh) / 2.0),
+                "TopRight" => (vwM - gw - 24.0, 24.0),
+                "BottomLeft" => (24.0, vhM - gh - 24.0),
+                "BottomCenter" => ((vwM - gw) / 2.0, vhM - gh - 24.0),
+                "BottomRight" => (vwM - gw - 24.0, vhM - gh - 24.0),
+                _ => (minX, minY)
+            };
+
+            Wireframe_MultiBoxesMoved(this, (_multiSelectedBoxes, tgtX - minX, tgtY - minY));
+            return;
+        }
+
+        if (_selectedBox == null) return;
         EnsureActiveDocForBox(_selectedBox);
         if (_activeVdfDoc?.PrimarySection == null) return;
 
@@ -2454,10 +2404,17 @@ public partial class MainWindow : Window
     private void PureInGameToggle_Click(object sender, RoutedEventArgs e)
     {
         bool pure = PureInGameToggle.IsChecked == true;
+        ApplyPureInGamePreview(pure);
+    }
+
+    private void ApplyPureInGamePreview(bool pure)
+    {
+        PureInGameToggle.IsChecked = pure;
+        MenuPureInGame.IsChecked = pure;
         if (pure && !Wireframe.MockInGame)
         {
             Wireframe.MockInGame = true;
-            MockToggleBtn.IsChecked = true;
+            MenuMockInGame.IsChecked = true;
         }
         Wireframe.PureInGamePreview = pure;
         ShowToast(pure ? "Vista Pura 1:1 activada (sin cuadrícula ni marcos)." : "Vista de edición restaurada.", ToastKind.Info);
@@ -2502,7 +2459,11 @@ public partial class MainWindow : Window
             var doc = VdfParser.ParseFile(group.Key);
             if (doc.PrimarySection == null) continue;
             foreach (var box in group)
+            {
+                if (Wireframe.GroupShadows && IsLinkedShadowAlreadyCovered(box.SectionKey, group))
+                    continue;
                 HudControlGrouping.MoveControlGroup(doc.PrimarySection, box.SectionKey, e.DeltaX, e.DeltaY, vw, vh, _minmode);
+            }
             var text = doc.ToText();
             File.WriteAllText(group.Key, text);
             _undoStack.PushSnapshot(group.Key, text);
@@ -2521,6 +2482,28 @@ public partial class MainWindow : Window
         RefreshWireframeAndDiagnostics();
         if (_netCon.IsConnected) _netCon.RequestReloadSchemeDebounced(60);
         ShowToast($"Movidos {e.Boxes.Count} elementos en grupo", ToastKind.Success);
+    }
+
+    private static bool IsLinkedShadowAlreadyCovered(string candidateKey, IEnumerable<SolvedControlBox> group)
+    {
+        if (!HudControlGrouping.IsShadowOrBgKey(candidateKey))
+            return false;
+        foreach (var primary in group)
+        {
+            if (primary.SectionKey.Equals(candidateKey, StringComparison.OrdinalIgnoreCase)) continue;
+            var pk = primary.SectionKey;
+            var stem = pk.StartsWith("G_", StringComparison.OrdinalIgnoreCase) ? pk[2..] : "G_" + pk;
+            foreach (var s in new[] { pk, stem })
+            {
+                if (candidateKey.Equals(s + "Shadow", StringComparison.OrdinalIgnoreCase) ||
+                    candidateKey.Equals(s + "BG", StringComparison.OrdinalIgnoreCase) ||
+                    candidateKey.Equals(s + "ImageBG", StringComparison.OrdinalIgnoreCase) ||
+                    candidateKey.Equals(s + "BonusImage", StringComparison.OrdinalIgnoreCase) ||
+                    candidateKey.Equals(s + "BonusImageBG", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private void CustomLabelAlign_Click(object sender, RoutedEventArgs e)
@@ -2719,8 +2702,7 @@ public partial class MainWindow : Window
     {
         var app = (App)Application.Current;
         app.SetTheme(dark);
-        ThemeLabel.Text = dark ? "Oscuro" : "Claro";
-        ThemeIconPath.Data = TryFindResource(dark ? "IconSun" : "IconMoon") as Geometry;
+        MenuThemeToggle.Header = dark ? "Cambiar a Tema Claro" : "Cambiar a Tema Oscuro";
         StartHub.SyncThemeButton(dark);
         StartHub.RefreshRecentList();
         UserGuidesPanel.Initialize(_ideRoot);
@@ -2734,11 +2716,11 @@ public partial class MainWindow : Window
         ApplyTheme(!app.IsDarkTheme);
     }
 
-    private void AspectRatio_Click(object sender, RoutedEventArgs e)
+    private void MenuAspectRatio_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleButton clicked || clicked.Tag is not string raw) return;
-        foreach (var btn in new[] { Ratio169Btn, Ratio1610Btn, Ratio43Btn, Ratio219Btn })
-            btn.IsChecked = btn == clicked;
+        if (sender is not MenuItem clicked || clicked.Tag is not string raw) return;
+        foreach (var item in new[] { MenuRatio169, MenuRatio1610, MenuRatio43, MenuRatio219 })
+            item.IsChecked = item == clicked;
 
         if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double ar))
         {
@@ -2747,16 +2729,50 @@ public partial class MainWindow : Window
         }
     }
 
-    private void MinmodeToggle_Click(object sender, RoutedEventArgs e)
+    private void MenuToggleMinmode_Click(object sender, RoutedEventArgs e)
     {
-        _minmode = MinmodeToggle.IsChecked == true;
+        _minmode = MenuMinmode.IsChecked;
         RefreshWireframeAndDiagnostics();
     }
 
-    private void ShowHiddenToggle_Click(object sender, RoutedEventArgs e)
+    private void MenuToggleHidden_Click(object sender, RoutedEventArgs e) =>
+        Wireframe.ShowHidden = MenuShowHidden.IsChecked;
+
+    private void MenuToggleMock_Click(object sender, RoutedEventArgs e) =>
+        Wireframe.MockInGame = MenuMockInGame.IsChecked;
+
+    private void MenuToggleSnap_Click(object sender, RoutedEventArgs e) =>
+        Wireframe.SnapEnabled = MenuSnap.IsChecked;
+
+    private void MenuTogglePure_Click(object sender, RoutedEventArgs e) =>
+        ApplyPureInGamePreview(MenuPureInGame.IsChecked);
+
+    private void MenuToggleCenterCrosshair_Click(object sender, RoutedEventArgs e)
     {
-        Wireframe.ShowHidden = ShowHiddenToggle.IsChecked == true;
+        CenterCrosshairToggle.IsChecked = MenuCenterCrosshair.IsChecked;
+        CenterCrosshairToggle_Click(sender, e);
     }
+
+    private void MenuToggleEditorMode_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyEditorMode(_editorMode == HudEditorMode.BasicVisual ? HudEditorMode.AdvancedCode : HudEditorMode.BasicVisual);
+    }
+
+    private void MenuToggleAiChat_Click(object sender, RoutedEventArgs e) =>
+        SetAiChatVisible(!_isAiChatOpen);
+
+    private void MenuToggleBottomPanel_Click(object sender, RoutedEventArgs e)
+    {
+        BottomRow.Height = BottomRow.Height.Value > 0 ? new GridLength(0) : new GridLength(170);
+    }
+
+    private void MenuOpenUserGuides_Click(object sender, RoutedEventArgs e)
+    {
+        NavUserGuides.IsChecked = true;
+        SelectSidebar("UserGuides");
+    }
+
+    private void MenuExportVpk_Click(object sender, RoutedEventArgs e) => ExportVpk_Click(sender, e);
 
     private void ViewMode_Click(object sender, RoutedEventArgs e)
     {
@@ -3117,16 +3133,6 @@ public partial class MainWindow : Window
         PersistActiveFile($"Rehecho y guardado en {Path.GetFileName(_activeFilePath)}", notifyTf2: true);
     }
 
-    private void MockToggle_Click(object sender, RoutedEventArgs e)
-    {
-        Wireframe.MockInGame = MockToggleBtn.IsChecked == true;
-    }
-
-    private void SnapToggle_Click(object sender, RoutedEventArgs e)
-    {
-        Wireframe.SnapEnabled = SnapToggleBtn.IsChecked == true;
-    }
-
     private void ExportZip_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_activeProjectRoot) || !Directory.Exists(_activeProjectRoot)) return;
@@ -3206,7 +3212,7 @@ public partial class MainWindow : Window
         HideToast();
 
         // 1. Advanced Mode Dark Theme + Split + Inspector on sample project
-        MockToggleBtn.IsChecked = false;
+        MenuMockInGame.IsChecked = false;
         _activeProjectRoot = activeSample;
         Wireframe.LoadProjectAssets(activeSample);
         RefreshSchemeAndFiles();
@@ -3318,7 +3324,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        _animSimTimer.Stop();
+        _animWindow?.Close();
         _toastTimer.Stop();
         _wavPlayer.Stop();
         _wavPlayer.Close();

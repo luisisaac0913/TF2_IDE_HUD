@@ -41,7 +41,9 @@ public sealed record SolvedControlBox(
     int SrcCornerWidth = 0,
     int SrcCornerHeight = 0,
     string? DefaultFgColorRaw = null,
-    string? DefaultBgColorRaw = null
+    string? DefaultBgColorRaw = null,
+    int DrawCornerWidth = -1,
+    int DrawCornerHeight = -1
 );
 
 public sealed class VguiLayoutSolver
@@ -150,10 +152,11 @@ public sealed class VguiLayoutSolver
                     : box;
 
                 if (adj.X < -200 || adj.Y < -200 || adj.X > vw + 200 || adj.Y > VirtualHeight + 200) continue;
-                // Avoid stacking weapon-specific AmmoNoClip, Vaccinator charges, or center Crosshair overlays in full HUD view
+                // Avoid stacking weapon-specific AmmoNoClip, Vaccinator charges, center Crosshair overlays, or engine-toggled condition icons
                 if (adj.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
                     adj.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
-                    adj.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase)) continue;
+                    adj.SectionKey.StartsWith("Crosshair", StringComparison.OrdinalIgnoreCase) ||
+                    IsEngineToggledConditionIcon(adj.SectionKey)) continue;
                 combined.Add(adj);
             }
         }
@@ -512,6 +515,9 @@ public sealed class VguiLayoutSolver
             var defaultFgRaw = sec.GetValue("defaultFgColor_override", minmode, platform);
             var defaultBgRaw = sec.GetValue("defaultBgColor_override", minmode, platform);
 
+            int drawCW = int.TryParse(sec.GetValue("draw_corner_width", minmode, platform), out var dcw) ? dcw : -1;
+            int drawCH = int.TryParse(sec.GetValue("draw_corner_height", minmode, platform), out var dch) ? dch : -1;
+
             result.Add(new SolvedControlBox(
                 item.SectionKey,
                 item.FieldName,
@@ -553,11 +559,19 @@ public sealed class VguiLayoutSolver
                 (int)ParseDouble(sec.GetValue("src_corner_width", minmode, platform) ?? "0", 0),
                 (int)ParseDouble(sec.GetValue("src_corner_height", minmode, platform) ?? "0", 0),
                 defaultFgRaw,
-                defaultBgRaw));
+                defaultBgRaw,
+                drawCW,
+                drawCH));
         }
 
         return result;
     }
+
+    private static bool IsEngineToggledConditionIcon(string key) =>
+        key.Equals("RecIndicator", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("HealthDeathWarning", StringComparison.OrdinalIgnoreCase) ||
+        (key.StartsWith("PlayerStatus", StringComparison.OrdinalIgnoreCase) &&
+         !key.Contains("Health", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsVguiConditionalOrMetaSection(string key) =>
         key.StartsWith("if_", StringComparison.OrdinalIgnoreCase) ||

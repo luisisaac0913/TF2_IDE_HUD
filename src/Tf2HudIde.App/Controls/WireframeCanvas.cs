@@ -60,11 +60,14 @@ public sealed class WireframeCanvas : FrameworkElement
     private Point _panOffset = new(0, 0);
     private readonly HashSet<string> _selectedKeys = new(StringComparer.OrdinalIgnoreCase);
 
-    // Drag / Resize / Snap / Pan state
-    private enum DragMode { None, Move, Resize, Pan }
+    // Drag / Resize / Snap / Pan / Marquee state
+    private enum DragMode { None, Move, Resize, Pan, MarqueeSelect }
     private DragMode _dragMode = DragMode.None;
     private Point _dragStartMouse;
     private Point _panStartOffset;
+    private Rect _marqueeRect;
+    private HashSet<string> _marqueePreSelected = new(StringComparer.OrdinalIgnoreCase);
+    private SolvedControlBox? _marqueeContainerFallback;
     private SolvedControlBox? _dragBox;
     private double _dragOrigX, _dragOrigY, _dragOrigW, _dragOrigH;
     private readonly List<(string SectionKey, string? SourceFile, double OrigX, double OrigY)> _dragGroupSiblings = [];
@@ -72,6 +75,7 @@ public sealed class WireframeCanvas : FrameworkElement
     private double? _snapLineY;
 
     public event EventHandler<SolvedControlBox?>? BoxSelected;
+    public event EventHandler<IReadOnlyList<SolvedControlBox>>? MultiSelectionChanged;
     public event EventHandler<(SolvedControlBox Box, double NewX, double NewY, double NewW, double NewH)>? BoxGeometryCommitted;
     public event EventHandler<(IReadOnlyList<SolvedControlBox> Boxes, double DeltaX, double DeltaY)>? MultiBoxesMoved;
     public event EventHandler<double>? ZoomChanged;
@@ -461,9 +465,6 @@ public sealed class WireframeCanvas : FrameworkElement
             dc.DrawLine(centerPen, new Point(vx, vy + drawH / 2.0), new Point(vx + drawW, vy + drawH / 2.0));
         }
 
-        if (_mockInGame && _showTvmPreview && _isCompositeHudView)
-            DrawTvmSilhouetteOverlay(dc, vp);
-
         var flatLookup = new Dictionary<string, SolvedControlBox>(StringComparer.OrdinalIgnoreCase);
         FlattenLookup(_boxes, flatLookup);
 
@@ -496,56 +497,14 @@ public sealed class WireframeCanvas : FrameworkElement
             }
         }
         dc.Pop();
-    }
 
-    private void DrawTvmSilhouetteOverlay(DrawingContext dc, Rect vp)
-    {
-        // Translucent first-person weapon/hand silhouette behind HUD (simulates mat_motion_blur + TVM refract)
-        dc.PushOpacity(0.28);
-        var sleeveColor = _teamPreview == HudTeamPreview.Red
-            ? Color.FromRgb(128, 48, 44)
-            : Color.FromRgb(56, 84, 118);
-        var metalBrush = new LinearGradientBrush(
-            Color.FromRgb(82, 86, 94),
-            Color.FromRgb(32, 34, 40),
-            35);
-        var woodBrush = new LinearGradientBrush(
-            Color.FromRgb(118, 78, 48),
-            Color.FromRgb(64, 42, 26),
-            45);
-        var sleeveBrush = new SolidColorBrush(sleeveColor);
-
-        double cx = vp.X + vp.Width * 0.57;
-        double by = vp.Bottom;
-
-        // Scattergun double barrel + receiver angled toward crosshair
-        var barrelPoly = new StreamGeometry();
-        using (var g = barrelPoly.Open())
+        // Blue marquee selection rectangle ("cuadrito azul") drawn over canvas while dragging
+        if (!pureMode && _dragMode == DragMode.MarqueeSelect && _marqueeRect.Width >= 2 && _marqueeRect.Height >= 2)
         {
-            g.BeginFigure(new Point(cx + 8 * _scale, by - 118 * _scale), true, true);
-            g.LineTo(new Point(cx + 30 * _scale, by - 124 * _scale), true, true);
-            g.LineTo(new Point(vp.Right - 42 * _scale, by), true, true);
-            g.LineTo(new Point(vp.Right - 108 * _scale, by), true, true);
+            var marqueeFill = new SolidColorBrush(Color.FromArgb(48, 28, 176, 246));
+            var marqueePen = new Pen(new SolidColorBrush(Color.FromRgb(28, 176, 246)), 1.5);
+            dc.DrawRectangle(marqueeFill, marqueePen, _marqueeRect);
         }
-        barrelPoly.Freeze();
-        dc.DrawGeometry(metalBrush, new Pen(new SolidColorBrush(Color.FromArgb(140, 220, 230, 240)), 1.0), barrelPoly);
-
-        // Forearm sleeve + grip
-        var armPoly = new StreamGeometry();
-        using (var g = armPoly.Open())
-        {
-            g.BeginFigure(new Point(vp.Right - 160 * _scale, by), true, true);
-            g.LineTo(new Point(vp.Right - 115 * _scale, by - 76 * _scale), true, true);
-            g.LineTo(new Point(vp.Right - 32 * _scale, by - 68 * _scale), true, true);
-            g.LineTo(new Point(vp.Right, by), true, true);
-        }
-        armPoly.Freeze();
-        dc.DrawGeometry(sleeveBrush, null, armPoly);
-
-        // Wooden lever / pump accent
-        dc.DrawRoundedRectangle(woodBrush, null,
-            new Rect(cx + 42 * _scale, by - 88 * _scale, 58 * _scale, 20 * _scale), 4, 4);
-        dc.Pop();
     }
 
     private void DrawBoxList(
@@ -626,10 +585,12 @@ public sealed class WireframeCanvas : FrameworkElement
                                  box.SectionKey.Equals("ChargeMeter", StringComparison.OrdinalIgnoreCase) ||
                                  box.SectionKey.StartsWith("ItemEffectMeter", StringComparison.OrdinalIgnoreCase);
 
-            bool hasExplicitPanelFill = box.PaintBackground &&
+            bool hasExplicitPanelFill = (box.PaintBackground &&
                 (!string.IsNullOrWhiteSpace(box.FillColorRaw) ||
                  !string.IsNullOrWhiteSpace(box.BgColorRaw) ||
-                 (isImageButton && !string.IsNullOrWhiteSpace(box.DefaultBgColorRaw)));
+                 (isImageButton && !string.IsNullOrWhiteSpace(box.DefaultBgColorRaw)))) ||
+                (_mockInGame && (box.FieldName.Contains("TargetIDBG", StringComparison.OrdinalIgnoreCase) ||
+                                 box.SectionKey.Equals("G_TargetBg", StringComparison.OrdinalIgnoreCase)));
 
             Color? borderFillColor = borderDef != null ? ResolveSchemeColor(borderDef.ColorRaw) : null;
             bool hasBorderFill = _mockInGame && !isFullScreenContainer && box.PaintBorder && borderFillColor.HasValue;
@@ -737,11 +698,17 @@ public sealed class WireframeCanvas : FrameworkElement
             var preferredImg = _teamPreview == HudTeamPreview.Red
                 ? (box.TeamBgRed ?? box.ImagePath)
                 : (box.TeamBgBlue ?? box.ImagePath);
-            if (!string.IsNullOrWhiteSpace(preferredImg) && !(isImageButton && hasSubImageChild))
+            bool skipFlatColorPanelTexture = _mockInGame &&
+                preferredImg != null &&
+                preferredImg.Contains("color_panel_", StringComparison.OrdinalIgnoreCase) &&
+                box.DrawCornerWidth == 0 && box.DrawCornerHeight == 0;
+            if (!string.IsNullOrWhiteSpace(preferredImg) && !(isImageButton && hasSubImageChild) && !skipFlatColorPanelTexture)
             {
                 string resolvedImgPath = ApplyTeamClassImageVariant(preferredImg);
                 Color? tint = ResolveSchemeColor(box.DrawColorRaw);
-                var vtfBmp = ResolveVtfBitmap(resolvedImgPath, tint);
+                bool centerCrop = box.SrcCornerWidth > 0 && box.SrcCornerHeight > 0 &&
+                                  box.DrawCornerWidth == 0 && box.DrawCornerHeight == 0;
+                var vtfBmp = ResolveVtfBitmap(resolvedImgPath, tint, centerCrop ? box.SrcCornerWidth : 0, centerCrop ? box.SrcCornerHeight : 0);
                 if (vtfBmp != null)
                 {
                     drewVtf = true;
@@ -1077,10 +1044,12 @@ public sealed class WireframeCanvas : FrameworkElement
         return bmp;
     }
 
-    private BitmapSource? ResolveVtfBitmap(string imagePath, Color? tint = null)
+    private BitmapSource? ResolveVtfBitmap(string imagePath, Color? tint = null, int cropInsetW = 0, int cropInsetH = 0)
     {
         if (string.IsNullOrWhiteSpace(imagePath)) return null;
         string tintKey = tint.HasValue ? $"{tint.Value.A:X2}{tint.Value.R:X2}{tint.Value.G:X2}{tint.Value.B:X2}" : string.Empty;
+        if (cropInsetW > 0 || cropInsetH > 0)
+            tintKey += $"_c{cropInsetW}x{cropInsetH}";
         var cacheKey = (imagePath, tintKey);
         if (_vtfCache.TryGetValue(cacheKey, out var cached)) return cached;
 
@@ -1100,6 +1069,18 @@ public sealed class WireframeCanvas : FrameworkElement
         }
 
         decoded ??= VpkArchiveReader.TryLoadTf2VtfSprite(_tf2Directory, imagePath);
+        if (decoded != null && cropInsetW > 0 && cropInsetH > 0 &&
+            decoded.Width > cropInsetW * 2 + 2 && decoded.Height > cropInsetH * 2 + 2)
+        {
+            int cw = decoded.Width - cropInsetW * 2;
+            int ch = decoded.Height - cropInsetH * 2;
+            var cropped = new byte[cw * ch * 4];
+            int srcStride = decoded.Width * 4;
+            int dstStride = cw * 4;
+            for (int r = 0; r < ch; r++)
+                Buffer.BlockCopy(decoded.Bgra32Pixels, (cropInsetH + r) * srcStride + cropInsetW * 4, cropped, r * dstStride, dstStride);
+            decoded = new VtfImage(cw, ch, decoded.Format, cropped);
+        }
 
         BitmapSource? bmp = null;
         if (decoded != null)
@@ -1253,6 +1234,29 @@ public sealed class WireframeCanvas : FrameworkElement
         }
     }
 
+    public void SelectVirtualMarquee(Rect virtualRect)
+    {
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        _selectedKeys.Clear();
+        var selectedBoxes = new List<SolvedControlBox>();
+        foreach (var b in _boxes)
+        {
+            bool isOffscreen = b.X < -500 || b.Y < -500 || b.X > 2000 || b.Y > 1500;
+            if (!_showHidden && (!b.Visible || b.Alpha == 0 || isOffscreen)) continue;
+            if (b.Width >= vw * 0.92 && b.Height >= 440) continue;
+            var bRect = new Rect(b.X, b.Y, Math.Max(4, b.Width), Math.Max(4, b.Height));
+            if (virtualRect.IntersectsWith(bRect))
+            {
+                _selectedKeys.Add(b.SectionKey);
+                selectedBoxes.Add(b);
+            }
+        }
+        _selectedKey = _selectedKeys.FirstOrDefault();
+        BoxSelected?.Invoke(this, selectedBoxes.FirstOrDefault());
+        MultiSelectionChanged?.Invoke(this, selectedBoxes);
+        InvalidateVisual();
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
@@ -1261,6 +1265,19 @@ public sealed class WireframeCanvas : FrameworkElement
         if (_dragMode == DragMode.Pan)
         {
             _panOffset = new Point(_panStartOffset.X + (pt.X - _dragStartMouse.X), _panStartOffset.Y + (pt.Y - _dragStartMouse.Y));
+            InvalidateVisual();
+            return;
+        }
+
+        if (_dragMode == DragMode.MarqueeSelect)
+        {
+            _marqueeRect = new Rect(
+                Math.Min(_dragStartMouse.X, pt.X),
+                Math.Min(_dragStartMouse.Y, pt.Y),
+                Math.Abs(pt.X - _dragStartMouse.X),
+                Math.Abs(pt.Y - _dragStartMouse.Y));
+            if (_marqueeRect.Width >= 4 || _marqueeRect.Height >= 4)
+                UpdateMarqueeSelectedKeys(_marqueeRect);
             InvalidateVisual();
             return;
         }
@@ -1313,56 +1330,135 @@ public sealed class WireframeCanvas : FrameworkElement
         }
 
         var hit = HitTestBox(pt, out bool onResizeHandle);
-        if (hit != null && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+        bool shiftHeld = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        bool hitIsFullScreenContainer = hit != null && hit.Width >= vw * 0.92 && hit.Height >= 440;
+
+        if (hit != null && !hitIsFullScreenContainer && shiftHeld)
         {
             if (!_selectedKeys.Add(hit.SectionKey))
                 _selectedKeys.Remove(hit.SectionKey);
             _selectedKey = _selectedKeys.LastOrDefault();
-            BoxSelected?.Invoke(this, hit);
+            var multiList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+            BoxSelected?.Invoke(this, multiList.LastOrDefault());
+            MultiSelectionChanged?.Invoke(this, multiList);
             InvalidateVisual();
             return;
         }
 
-        _selectedKey = hit?.SectionKey;
-        _selectedKeys.Clear();
-        if (hit != null) _selectedKeys.Add(hit.SectionKey);
-        BoxSelected?.Invoke(this, hit);
-
-        if (hit != null)
+        // Empty canvas OR full-screen container -> start Blue Marquee Box Selection
+        if (hit == null || hitIsFullScreenContainer)
         {
-            _dragBox = hit;
+            _dragMode = DragMode.MarqueeSelect;
             _dragStartMouse = pt;
-            _dragOrigX = hit.X;
-            _dragOrigY = hit.Y;
-            _dragOrigW = hit.Width;
-            _dragOrigH = hit.Height;
-            _dragMode = onResizeHandle ? DragMode.Resize : DragMode.Move;
-
-            _dragGroupSiblings.Clear();
-            if (_groupShadows && _dragMode == DragMode.Move)
+            _marqueeRect = new Rect(pt.X, pt.Y, 0, 0);
+            _marqueeContainerFallback = hit;
+            _marqueePreSelected = shiftHeld
+                ? new HashSet<string>(_selectedKeys, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!shiftHeld)
             {
-                foreach (var other in _boxes)
-                {
-                    if (string.Equals(other.SectionKey, hit.SectionKey, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (!string.Equals(other.SourceFilePath ?? string.Empty, hit.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (IsSiblingLinkedInGroup(hit.SectionKey, other.SectionKey))
-                        _dragGroupSiblings.Add((other.SectionKey, other.SourceFilePath, other.X, other.Y));
-                }
+                _selectedKeys.Clear();
+                _selectedKey = null;
             }
-            if (_selectedKeys.Count > 1 && _dragMode == DragMode.Move)
-            {
-                foreach (var multiKey in _selectedKeys)
-                {
-                    if (string.Equals(multiKey, hit.SectionKey, StringComparison.OrdinalIgnoreCase)) continue;
-                    var other = _boxes.FirstOrDefault(b => string.Equals(b.SectionKey, multiKey, StringComparison.OrdinalIgnoreCase));
-                    if (other != null)
-                        _dragGroupSiblings.Add((other.SectionKey, other.SourceFilePath, other.X, other.Y));
-                }
-            }
-
             CaptureMouse();
+            InvalidateVisual();
+            return;
         }
+
+        // Clicking an element already in a multi-selection preserves all selected items so user can drag them together
+        bool clickingInsideExistingMulti = _selectedKeys.Count > 1 && _selectedKeys.Contains(hit.SectionKey) && !onResizeHandle;
+        if (!clickingInsideExistingMulti)
+        {
+            _selectedKeys.Clear();
+            _selectedKeys.Add(hit.SectionKey);
+        }
+
+        _selectedKey = hit.SectionKey;
+        var currentSelectedBoxes = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+        BoxSelected?.Invoke(this, hit);
+        MultiSelectionChanged?.Invoke(this, currentSelectedBoxes);
+
+        _dragBox = hit;
+        _dragStartMouse = pt;
+        _dragOrigX = hit.X;
+        _dragOrigY = hit.Y;
+        _dragOrigW = hit.Width;
+        _dragOrigH = hit.Height;
+        _dragMode = onResizeHandle ? DragMode.Resize : DragMode.Move;
+
+        BuildDragSiblings(hit);
+        CaptureMouse();
         InvalidateVisual();
+    }
+
+    private void BuildDragSiblings(SolvedControlBox anchor)
+    {
+        _dragGroupSiblings.Clear();
+        if (_dragMode != DragMode.Move) return;
+
+        var added = new HashSet<(string Key, string File)>();
+        added.Add((anchor.SectionKey.ToLowerInvariant(), (anchor.SourceFilePath ?? string.Empty).ToLowerInvariant()));
+
+        void TryAdd(SolvedControlBox b)
+        {
+            var id = (b.SectionKey.ToLowerInvariant(), (b.SourceFilePath ?? string.Empty).ToLowerInvariant());
+            if (added.Add(id))
+                _dragGroupSiblings.Add((b.SectionKey, b.SourceFilePath, b.X, b.Y));
+        }
+
+        if (_selectedKeys.Count > 1)
+        {
+            foreach (var multiKey in _selectedKeys)
+            {
+                var multiBox = _boxes.FirstOrDefault(b => string.Equals(b.SectionKey, multiKey, StringComparison.OrdinalIgnoreCase));
+                if (multiBox == null) continue;
+                TryAdd(multiBox);
+                if (_groupShadows)
+                {
+                    foreach (var other in _boxes)
+                    {
+                        if (!string.Equals(other.SourceFilePath ?? string.Empty, multiBox.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (IsSiblingLinkedInGroup(multiBox.SectionKey, other.SectionKey))
+                            TryAdd(other);
+                    }
+                }
+            }
+        }
+        else if (_groupShadows)
+        {
+            foreach (var other in _boxes)
+            {
+                if (!string.Equals(other.SourceFilePath ?? string.Empty, anchor.SourceFilePath ?? string.Empty, StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsSiblingLinkedInGroup(anchor.SectionKey, other.SectionKey))
+                    TryAdd(other);
+            }
+        }
+    }
+
+    private void UpdateMarqueeSelectedKeys(Rect screenMarquee)
+    {
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        _selectedKeys.Clear();
+        foreach (var k in _marqueePreSelected)
+            _selectedKeys.Add(k);
+
+        foreach (var b in _boxes)
+        {
+            bool isOffscreen = b.X < -500 || b.Y < -500 || b.X > 2000 || b.Y > 1500;
+            if (!_showHidden && (!b.Visible || b.Alpha == 0 || isOffscreen)) continue;
+            if (b.Width >= vw * 0.92 && b.Height >= 440) continue;
+
+            var bScreenRect = new Rect(
+                _viewportRect.X + b.X * _scale,
+                _viewportRect.Y + b.Y * _scale,
+                Math.Max(4, b.Width * _scale),
+                Math.Max(4, b.Height * _scale));
+            if (screenMarquee.IntersectsWith(bScreenRect))
+                _selectedKeys.Add(b.SectionKey);
+        }
+
+        _selectedKey = _selectedKeys.FirstOrDefault();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -1375,6 +1471,41 @@ public sealed class WireframeCanvas : FrameworkElement
             ReleaseMouseCapture();
             return;
         }
+
+        if (_dragMode == DragMode.MarqueeSelect)
+        {
+            _dragMode = DragMode.None;
+            if (_marqueeRect.Width < 4 && _marqueeRect.Height < 4)
+            {
+                _selectedKeys.Clear();
+                if (_marqueeContainerFallback != null)
+                {
+                    _selectedKey = _marqueeContainerFallback.SectionKey;
+                    _selectedKeys.Add(_marqueeContainerFallback.SectionKey);
+                    BoxSelected?.Invoke(this, _marqueeContainerFallback);
+                    MultiSelectionChanged?.Invoke(this, [_marqueeContainerFallback]);
+                }
+                else
+                {
+                    _selectedKey = null;
+                    BoxSelected?.Invoke(this, null);
+                    MultiSelectionChanged?.Invoke(this, []);
+                }
+            }
+            else
+            {
+                UpdateMarqueeSelectedKeys(_marqueeRect);
+                var selectedList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+                BoxSelected?.Invoke(this, selectedList.FirstOrDefault());
+                MultiSelectionChanged?.Invoke(this, selectedList);
+            }
+            _marqueeRect = Rect.Empty;
+            _marqueeContainerFallback = null;
+            ReleaseMouseCapture();
+            InvalidateVisual();
+            return;
+        }
+
         if (_dragMode != DragMode.None && _dragBox != null)
         {
             var pt = e.GetPosition(this);
@@ -1416,10 +1547,7 @@ public sealed class WireframeCanvas : FrameworkElement
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (string.IsNullOrEmpty(_selectedKey)) return;
-
-        var box = _boxes.FirstOrDefault(b => string.Equals(b.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase));
-        if (box == null) return;
+        if (_selectedKeys.Count == 0 && string.IsNullOrEmpty(_selectedKey)) return;
 
         double step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10.0 : 1.0;
         double dx = 0, dy = 0;
@@ -1432,6 +1560,22 @@ public sealed class WireframeCanvas : FrameworkElement
             case Key.Down: dy = step; break;
             default: return;
         }
+
+        if (_selectedKeys.Count > 1)
+        {
+            var movedList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+            if (movedList.Count > 0)
+            {
+                foreach (var b in movedList)
+                    UpdateTempPositionOnly(b.SectionKey, b.X + dx, b.Y + dy, b.SourceFilePath);
+                MultiBoxesMoved?.Invoke(this, (movedList, dx, dy));
+                e.Handled = true;
+                return;
+            }
+        }
+
+        var box = _boxes.FirstOrDefault(b => string.Equals(b.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase));
+        if (box == null) return;
 
         double nx = box.X + dx;
         double ny = box.Y + dy;
@@ -1489,6 +1633,7 @@ public sealed class WireframeCanvas : FrameworkElement
         foreach (var sib in _boxes)
         {
             if (string.Equals(sib.SectionKey, selfKey, StringComparison.OrdinalIgnoreCase) || !sib.Visible) continue;
+            if (_selectedKeys.Contains(sib.SectionKey)) continue;
             if (sib.Width >= vw * 0.9 && sib.Height >= 440) continue;
 
             CheckX(sib.X, sib.X);

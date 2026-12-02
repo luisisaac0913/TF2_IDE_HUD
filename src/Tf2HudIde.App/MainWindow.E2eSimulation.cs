@@ -160,27 +160,30 @@ public partial class MainWindow
                 sceneOpened && teamBlueApplied && centerXhOn && !ScenePopup.IsOpen,
                 $"Scene='{SceneSummaryText.Text}'");
 
-            // Animación en vivo + Popover + Guardar animación
-            ClickToggle(AnimPopoverBtn, true);
+            // Animación en vivo en ventana aparte (Herramientas -> Simulador de Animaciones)
+            OpenAnimSimulator_Click(MenuAnimSimulator, new RoutedEventArgs());
             await WaitForUiRenderAsync();
-            bool animPopupOpened = AnimPopup.IsOpen;
-            if (SimAnimEventCombo.Items.Count > 1) SimAnimEventCombo.SelectedIndex = 1;
-            SimAnimEventCombo.SelectedIndex = 0;
-            SimAnimSpeedCombo.SelectedIndex = 2; // 1.5x
-            SimAnimColorPicker.SetValueFromVdf("255 95 95 255", _schemeIndex, false);
-            var colorFieldSave = FindVisualChildren<Button>(AnimPopup.Child).First(b => b.Content?.ToString()?.Contains("Guardar cambios") == true);
-
-            ClickToggle(SimAnimPlayBtn, true);
-            await Task.Delay(140);
-            bool animRunning = _animSimTimer.IsEnabled && SimAnimPlayBtn.Content?.ToString()?.Contains("Detener") == true;
-            ClickBtn(colorFieldSave);
-            await WaitForUiRenderAsync();
-            ClickToggle(SimAnimPlayBtn, false);
+            bool animWinOpened = _animWindow != null && _animWindow.IsVisible;
+            bool animRunning = false;
+            if (_animWindow != null)
+            {
+                if (_animWindow.EventCombo.Items.Count > 1) _animWindow.EventCombo.SelectedIndex = 1;
+                _animWindow.EventCombo.SelectedIndex = 0;
+                _animWindow.SpeedCombo.SelectedIndex = 2; // 1.5x
+                _animWindow.ColorPicker.SetValueFromVdf("255 95 95 255", _schemeIndex, false);
+                _animWindow.StartSimulation();
+                await Task.Delay(140);
+                animRunning = _animWindow.IsSimulationRunning && _animWindow.PlayToggle.Content?.ToString()?.Contains("Detener") == true;
+                _animWindow.SaveAnimBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForUiRenderAsync();
+                _animWindow.StopSimulation();
+                _animWindow.Close();
+            }
             CloseCanvasPopups();
             await WaitForUiRenderAsync();
-            Log("Lienzo", "▶ Simular + ⚙ Animación ▾ (Evento, Velocidad, Color, Guardar)",
-                animPopupOpened && animRunning && !_animSimTimer.IsEnabled,
-                "Animación reproducida y guardada en scripts/toonhudanimations.txt");
+            Log("Herramientas", "Simulador de Animaciones (Ventana Aparte + Guardar)",
+                animWinOpened && animRunning && _animWindow == null,
+                "Ventana abierta, reproducida y guardada en scripts/toonhudanimations.txt");
 
             // =========================================================================
             // FASE 4: DISEÑO Y ESTILO (Paletas | Colores | Zonas) + PNG->VTF + .TTF + .JSON
@@ -433,22 +436,32 @@ public partial class MainWindow
             OpenFile(healthResPath);
             await WaitForUiRenderAsync();
 
-            // View modes (Split -> Code -> Wireframe -> Split) + Ratios (4:3, 16:10, 21:9, 16:9) + Toggles
+            // View modes (Split -> Code -> Wireframe -> Split) + Menú Ver (Ratios 4:3, 16:10, 21:9, 16:9 + Minmode/Ocultos/Mock/Snap)
             ClickToggle(ViewCodeBtn, true);
             ClickToggle(ViewWireBtn, true);
             ClickToggle(ViewSplitBtn, true);
-            ClickToggle(Ratio43Btn, true);
-            ClickToggle(Ratio1610Btn, true);
-            ClickToggle(Ratio219Btn, true);
-            ClickToggle(Ratio169Btn, true);
-            ClickToggle(MinmodeToggle, true);
-            ClickToggle(ShowHiddenToggle, true);
-            ClickToggle(MockToggleBtn, false);
-            ClickToggle(SnapToggleBtn, false);
-            ClickToggle(MinmodeToggle, false);
-            ClickToggle(ShowHiddenToggle, false);
-            ClickToggle(MockToggleBtn, true);
-            ClickToggle(SnapToggleBtn, true);
+            void ToggleMenuCheck(MenuItem item, bool isChecked, RoutedEventHandler handler)
+            {
+                item.IsChecked = isChecked;
+                handler(item, new RoutedEventArgs());
+            }
+            void PickRatioMenu(MenuItem item)
+            {
+                item.IsChecked = true;
+                MenuAspectRatio_Click(item, new RoutedEventArgs());
+            }
+            PickRatioMenu(MenuRatio43);
+            PickRatioMenu(MenuRatio1610);
+            PickRatioMenu(MenuRatio219);
+            PickRatioMenu(MenuRatio169);
+            ToggleMenuCheck(MenuMinmode, true, MenuToggleMinmode_Click);
+            ToggleMenuCheck(MenuShowHidden, true, MenuToggleHidden_Click);
+            ToggleMenuCheck(MenuMockInGame, false, MenuToggleMock_Click);
+            ToggleMenuCheck(MenuSnap, false, MenuToggleSnap_Click);
+            ToggleMenuCheck(MenuMinmode, false, MenuToggleMinmode_Click);
+            ToggleMenuCheck(MenuShowHidden, false, MenuToggleHidden_Click);
+            ToggleMenuCheck(MenuMockInGame, true, MenuToggleMock_Click);
+            ToggleMenuCheck(MenuSnap, true, MenuToggleSnap_Click);
 
             // Inspector en Modo Avanzado sobre CustomBox / control con _override + Undo + Redo + DiffPreviewWindow
             var layoutPath = Path.Combine(hudPath, "scripts", "hudlayout.res");
@@ -562,10 +575,10 @@ public partial class MainWindow
             // =========================================================================
             // FASE 9: TEMA CLARO/OSCURO + EXPORTAR .ZIP FINAL + INTEGRIDAD VDF TOTAL
             // =========================================================================
-            ClickBtn(ThemeToggleBtn);
+            MenuThemeToggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await WaitForUiRenderAsync();
             bool lightApplied = !((App)Application.Current).IsDarkTheme;
-            ClickBtn(ThemeToggleBtn);
+            MenuThemeToggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await WaitForUiRenderAsync();
 
             var (zipOk, zipMsg) = ExportProjectZipToPath(tempExportZip, showModal: false);
@@ -629,6 +642,38 @@ public partial class MainWindow
             Log("Renderizado 1:1", "Vista Pura + Exportar Captura .PNG 1:1 (Sin marcos del IDE)",
                 pureActive && pngExists && pngW == 1280 && pngH == 720,
                 $"PureActive={pureActive}, CleanPng={pngW}x{pngH}");
+
+            // =========================================================================
+            // FASE 11: MARQUESINA AZUL (SELECT ALL IN BOX) + MOVER EN CONJUNTO
+            // =========================================================================
+            ApplyEditorMode(HudEditorMode.BasicVisual, persist: false);
+            ClickBtn(ZoneHealthBtn);
+            await WaitForUiRenderAsync();
+            var healthValBefore = Wireframe.SceneBoxes.First(b => b.SectionKey.Contains("HealthValue", StringComparison.OrdinalIgnoreCase));
+            var healthImgBefore = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey.Contains("HealthImage", StringComparison.OrdinalIgnoreCase))
+                                  ?? Wireframe.SceneBoxes.First(b => b.Visible && !b.SectionKey.Equals(healthValBefore.SectionKey, StringComparison.OrdinalIgnoreCase) && b.Width < 300);
+            var minX = Math.Min(healthValBefore.X, healthImgBefore.X) - 5;
+            var minY = Math.Min(healthValBefore.Y, healthImgBefore.Y) - 5;
+            var maxR = Math.Max(healthValBefore.X + healthValBefore.Width, healthImgBefore.X + healthImgBefore.Width) + 5;
+            var maxB = Math.Max(healthValBefore.Y + healthValBefore.Height, healthImgBefore.Y + healthImgBefore.Height) + 5;
+            Wireframe.SelectVirtualMarquee(new Rect(minX, minY, maxR - minX, maxB - minY));
+            await WaitForUiRenderAsync();
+            int marqueeCount = Wireframe.SelectedKeys.Count;
+            bool multiTitleShown = InspControlTitle.Text.Contains("elementos seleccionados", StringComparison.OrdinalIgnoreCase);
+
+            var selectedGroup = Wireframe.SceneBoxes.Where(b => Wireframe.SelectedKeys.Contains(b.SectionKey)).ToList();
+            Wireframe_MultiBoxesMoved(this, (selectedGroup, 14, -10));
+            await WaitForUiRenderAsync();
+            var healthValAfter = Wireframe.SceneBoxes.First(b => b.SectionKey.Equals(healthValBefore.SectionKey, StringComparison.OrdinalIgnoreCase));
+            var healthImgAfter = Wireframe.SceneBoxes.First(b => b.SectionKey.Equals(healthImgBefore.SectionKey, StringComparison.OrdinalIgnoreCase));
+            bool movedTogether = Math.Abs((healthValAfter.X - healthValBefore.X) - 14) < 1.1 &&
+                                 Math.Abs((healthImgAfter.X - healthImgBefore.X) - 14) < 1.1 &&
+                                 Math.Abs((healthValAfter.Y - healthValBefore.Y) - (-10)) < 1.1 &&
+                                 Math.Abs((healthImgAfter.Y - healthImgBefore.Y) - (-10)) < 1.1;
+
+            Log("Marquesina Azul", "Selección múltiple por recuadro azul + movimiento conjunto",
+                marqueeCount >= 2 && multiTitleShown && movedTogether,
+                $"SelectedCount={marqueeCount}, MultiInspector={multiTitleShown}, MovedTogether={movedTogether}");
         }
         catch (Exception ex)
         {
