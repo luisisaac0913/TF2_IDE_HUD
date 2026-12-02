@@ -77,7 +77,10 @@ public static class VtfEncoder
         sb.AppendLine("\"UnlitGeneric\"");
         sb.AppendLine("{");
         sb.AppendLine($"\t\"$basetexture\"\t\t\"{cleanBase}\"");
-        sb.AppendLine($"\t\"$translucent\"\t\t\"{(translucent ? "1" : "0")}\"");
+        if (translucent)
+            sb.AppendLine("\t\"$translucent\"\t\t\"1\"");
+        else
+            sb.AppendLine("\t\"$nolod\"\t\t\t\"1\"");
         sb.AppendLine("\t\"$vertexcolor\"\t\t\"1\"");
         sb.AppendLine("\t\"$vertexalpha\"\t\t\"1\"");
         sb.AppendLine("\t\"$no_fullbright\"\t\"1\"");
@@ -164,10 +167,14 @@ public static class VtfEncoder
             }
         }
 
-        // Automatically hide cluttered foreground panels so only the user's custom image is visible behind buttons
-        HidePanel(root.FindSection("TFCharacterImage"));
-        HidePanel(root.FindSection("G_FriendsPanel"));
-        HidePanel(root.FindSection("FriendsContainer"));
+        // Dedicated CustomMenuBackground layer (zpos -198) without if_* conditionals so TF2's seasonal C++
+        // Smissmas/Halloween logic cannot reset the background image back to stock artwork in-game.
+        UpsertCustomMenuBackgroundSection(root, bg, hudRelativeImageRef);
+
+        // Hide and push off-screen so TF2 C++ PerformLayout cannot re-show TFCharacterImage/Friends panels
+        HidePanelOffscreen(root.FindSection("TFCharacterImage"));
+        HidePanelOffscreen(root.FindSection("G_FriendsPanel"));
+        HidePanelOffscreen(root.FindSection("FriendsContainer"));
 
         File.WriteAllText(menuFile, doc.ToText());
 
@@ -177,11 +184,50 @@ public static class VtfEncoder
         return true;
     }
 
-    private static void HidePanel(VdfSectionNode? panel)
+    public static VdfSectionNode UpsertCustomMenuBackgroundSection(
+        VdfSectionNode root,
+        VdfSectionNode anchorBg,
+        string hudRelativeImageRef)
+    {
+        var customBg = root.FindSection("CustomMenuBackground");
+        if (customBg == null)
+        {
+            customBg = new VdfSectionNode
+            {
+                Key = "CustomMenuBackground",
+                KeyRaw = "\"CustomMenuBackground\"",
+                LeadingTrivia = "\r\n\t",
+                BeforeOpenBraceTrivia = "\r\n\t",
+                ClosingLeadingTrivia = "\r\n\t",
+                Parent = root
+            };
+            int bgIdx = root.Children.IndexOf(anchorBg);
+            root.Children.Insert(bgIdx >= 0 ? bgIdx + 1 : 0, customBg);
+        }
+        customBg.SetOrAddProperty("ControlName", "ImagePanel");
+        customBg.SetOrAddProperty("fieldName", "CustomMenuBackground");
+        customBg.SetOrAddProperty("xpos", "0");
+        customBg.SetOrAddProperty("ypos", "0");
+        customBg.SetOrAddProperty("zpos", "-198");
+        customBg.SetOrAddProperty("wide", "f0");
+        customBg.SetOrAddProperty("tall", "480");
+        customBg.SetOrAddProperty("visible", "1");
+        customBg.SetOrAddProperty("enabled", "1");
+        customBg.SetOrAddProperty("scaleImage", "1");
+        customBg.SetOrAddProperty("image", hudRelativeImageRef);
+        customBg.SetOrAddProperty("mouseinputenabled", "0");
+        return customBg;
+    }
+
+    private static void HidePanelOffscreen(VdfSectionNode? panel)
     {
         if (panel == null) return;
         panel.SetOrAddProperty("visible", "0");
         panel.SetOrAddProperty("enabled", "0");
+        panel.SetOrAddProperty("xpos", "9999");
+        panel.SetOrAddProperty("ypos", "9999");
+        panel.SetOrAddProperty("wide", "0");
+        panel.SetOrAddProperty("tall", "0");
     }
 
     private static void SetSchemeColorTokenAlphaZero(string projectRoot, string tokenName)

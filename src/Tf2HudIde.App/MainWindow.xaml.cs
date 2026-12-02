@@ -1362,8 +1362,18 @@ public partial class MainWindow : Window
         RefreshAfterTokenEdit("resource/clientscheme_colors.res");
     }
 
+    private void SyncActiveHudToTf2CustomIfCopied()
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        Tf2CustomDeployer.SyncIfPhysicalCopyExists(
+            Tf2CustomPathBox.Text.Trim(),
+            CustomHudNameBox.Text.Trim(),
+            _activeProjectRoot);
+    }
+
     private void RefreshAfterTokenEdit(string relPath)
     {
+        SyncActiveHudToTf2CustomIfCopied();
         RefreshSchemeAndFiles();
         if (string.Equals(_activeRelativePath, relPath, StringComparison.OrdinalIgnoreCase) && _activeFilePath != null)
             OpenFile(_activeFilePath);
@@ -1735,6 +1745,7 @@ public partial class MainWindow : Window
         File.WriteAllText(_activeFilePath, CodeEditor.Text);
         if (string.Equals(_activeRelativePath, "resource/ui/huditemeffectmeter.res", StringComparison.OrdinalIgnoreCase))
             HudEffectMetersService.SyncAllMetersFromBase(_activeProjectRoot);
+        SyncActiveHudToTf2CustomIfCopied();
         SetDirty(false);
         UpdateModifiedBadge();
         UpdateActiveTreeNodeModifiedFlag();
@@ -2860,9 +2871,22 @@ public partial class MainWindow : Window
 
     private void LinkToTf2_Click(object sender, RoutedEventArgs e)
     {
-        var (_, msg) = Tf2CustomDeployer.CreateJunction(Tf2CustomPathBox.Text.Trim(), CustomHudNameBox.Text.Trim(), _activeProjectRoot);
+        var customDir = Tf2CustomPathBox.Text.Trim();
+        var hudName = CustomHudNameBox.Text.Trim();
+        var (ok, msg) = Tf2CustomDeployer.CreateJunction(customDir, hudName, _activeProjectRoot);
+        if (!ok && msg.Contains("carpeta física", StringComparison.OrdinalIgnoreCase))
+        {
+            var confirm = MessageBox.Show(
+                $"Ya existe una carpeta física '{hudName}' en tf/custom.\n\n¿Deseas reemplazarla por un enlace en vivo (Junction) para que TF2 cargue automáticamente todos los cambios del IDE?",
+                "Reemplazar carpeta en tf/custom",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm == MessageBoxResult.Yes)
+                (ok, msg) = Tf2CustomDeployer.CreateJunction(customDir, hudName, _activeProjectRoot, replaceExistingFolder: true);
+        }
         DeployStatusText.Text = msg;
         AppendNetConLog(msg);
+        if (ok) ShowToast(msg, ToastKind.Success);
     }
 
     private void CreateWorkCopy_Click(object sender, RoutedEventArgs e)

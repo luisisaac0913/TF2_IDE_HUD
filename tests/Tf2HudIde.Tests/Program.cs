@@ -640,11 +640,31 @@ internal static class Program
             // Verify Bloque 0 fixes: if_christmas_1/if_halloween_* overridden, ControlName=ImagePanel, o1.6 solver, foreground hidden, menu presets mutate G_MenuPanel & G_MainMenuShader
             var menuDoc = VdfParser.ParseFile(Path.Combine(dest, "resource", "ui", "mainmenuoverride.res"));
             var bgSec = menuDoc.PrimarySection?.FindSection("Background");
+            var customBgSec = menuDoc.PrimarySection?.FindSection("CustomMenuBackground");
             var xmas1Img = bgSec?.FindSection("if_christmas_1")?.GetValue("image");
-            var charVis = menuDoc.PrimarySection?.FindSection("TFCharacterImage")?.GetValue("visible");
-            var friendsVis = menuDoc.PrimarySection?.FindSection("G_FriendsPanel")?.GetValue("visible");
-            Assert(bgSec?.GetValue("ControlName") == "ImagePanel" && xmas1Img == hudRef && charVis == "0" && friendsVis == "0",
-                "ApplyMainMenuBackground overrode seasonal if_christmas_1 and hid TFCharacterImage/G_FriendsPanel");
+            var charSec = menuDoc.PrimarySection?.FindSection("TFCharacterImage");
+            var friendsSec = menuDoc.PrimarySection?.FindSection("G_FriendsPanel");
+            Assert(bgSec?.GetValue("ControlName") == "ImagePanel" &&
+                   xmas1Img == hudRef &&
+                   customBgSec?.GetValue("zpos") == "-198" &&
+                   customBgSec?.GetValue("image") == hudRef &&
+                   charSec?.GetValue("visible") == "0" && charSec?.GetValue("xpos") == "9999" &&
+                   friendsSec?.GetValue("visible") == "0" && friendsSec?.GetValue("xpos") == "9999",
+                "ApplyMainMenuBackground overrode seasonal if_christmas_1, created CustomMenuBackground, and pushed TFCharacterImage/G_FriendsPanel offscreen");
+
+            var opaqueVmt = VtfEncoder.GenerateUnlitVmt("console/test_bg", translucent: false);
+            Assert(opaqueVmt.Contains("\"$nolod\"", StringComparison.OrdinalIgnoreCase) &&
+                   opaqueVmt.Contains("\"$ignorez\"", StringComparison.OrdinalIgnoreCase),
+                "VtfEncoder generates Valve-compatible UnlitGeneric .vmt with $nolod and $ignorez");
+
+            var simCustomDir = Path.Combine(Path.GetDirectoryName(dest)!, "sim_custom_dir");
+            var simPhysicalHud = Path.Combine(simCustomDir, "SimHud");
+            Directory.CreateDirectory(Path.Combine(simPhysicalHud, "resource", "ui"));
+            File.WriteAllText(Path.Combine(simPhysicalHud, "resource", "ui", "mainmenuoverride.res"), "stale");
+            int syncedCount = Tf2CustomDeployer.SyncIfPhysicalCopyExists(simCustomDir, "SimHud", dest);
+            Assert(syncedCount > 0 &&
+                   File.ReadAllText(Path.Combine(simPhysicalHud, "resource", "ui", "mainmenuoverride.res")).Contains("CustomMenuBackground"),
+                "Tf2CustomDeployer.SyncIfPhysicalCopyExists mirrors IDE edits into existing tf/custom copy");
 
             var menuBoxes = VguiLayoutSolver.SolveDocument(dest, menuDoc);
             var bgSolved = menuBoxes.FirstOrDefault(b => b.SectionKey == "Background");
