@@ -112,8 +112,10 @@ public partial class MainWindow : Window
     private bool _isCompositeHudView;
     private bool _isAiChatOpen;
     private bool _isHandingOff;
+    private readonly HudSnapshotService _snapshotService = new();
     private string _activeDesignSubTab = "Palettes";
     private string _activeDeploySubTab = "Game";
+    private bool _suppressLabelFontSync;
 
     public MainWindow() : this(new EditorLaunchOptions(null, null, true, false, null, null))
     {
@@ -127,7 +129,10 @@ public partial class MainWindow : Window
         CodeEditor.TextModified += CodeEditor_TextModified;
         Wireframe.BoxSelected += Wireframe_BoxSelected;
         Wireframe.BoxGeometryCommitted += Wireframe_BoxGeometryCommitted;
+        Wireframe.MultiBoxesMoved += Wireframe_MultiBoxesMoved;
+        Wireframe.ZoomChanged += (_, z) => ZoomResetBtn.Content = $"Zoom: {(int)Math.Round(z * 100)}%";
         AnimTimeline.LineClicked += (_, line) => CodeEditor.GoToLine(line);
+        InspBasicLabelFontCombo.ItemsSource = new[] { "G_FontSmall", "G_FontMedium", "G_FontBig" };
 
         InspFgPicker.ColorPicked += (_, val) =>
         {
@@ -294,6 +299,7 @@ public partial class MainWindow : Window
         UpdateUndoRedoButtons();
         RefreshDeployStatus();
         RefreshSoundDeployStatus();
+        RefreshSnapshotsList();
         AiChatPanel.RefreshContextBadge();
     }
 
@@ -330,6 +336,7 @@ public partial class MainWindow : Window
         BuildQuickTokensPanel();
         RefreshDeployStatus();
         RefreshSoundDeployStatus();
+        RefreshSnapshotsList();
 
         // Open HudPlayerHealth.res by default only when starting in Advanced Mode
         if (mode == HudEditorMode.AdvancedCode)
@@ -428,7 +435,11 @@ public partial class MainWindow : Window
             (ZoneKillfeedBtn, "scripts/hudlayout.res"),
             (ZoneTargetBtn, "resource/ui/targetid.res"),
             (ZoneScoreboardBtn, "resource/ui/scoreboard.res"),
-            (ZoneMenuBtn, "resource/ui/mainmenuoverride.res")
+            (ZoneMenuBtn, "resource/ui/mainmenuoverride.res"),
+            (ZoneMatchBtn, "resource/ui/hudmatchstatus.res"),
+            (ZoneMetersBtn, "resource/ui/huditemeffectmeter.res"),
+            (ZoneFreezeBtn, "resource/ui/freezepanel_basic.res"),
+            (ZoneClassesBtn, "resource/ui/classselection.res")
         };
 
         var normalized = (targetTag ?? "AllHud").Replace('\\', '/');
@@ -455,6 +466,10 @@ public partial class MainWindow : Window
             "resource/ui/targetid.res" => "TargetID (Objetivo)",
             "resource/ui/scoreboard.res" => "Scoreboard (Tabla)",
             "resource/ui/mainmenuoverride.res" => "Menú Principal",
+            "resource/ui/hudmatchstatus.res" => "Match HUD (Reloj y Equipos)",
+            "resource/ui/huditemeffectmeter.res" => "Medidores de Clase (Grupo)",
+            "resource/ui/freezepanel_basic.res" => "FreezeCam (Cámara de Muerte)",
+            "resource/ui/classselection.res" => "Selección de Clase",
             _ => Path.GetFileName(relativePath)
         };
     }
@@ -869,8 +884,14 @@ public partial class MainWindow : Window
         bool isCustomLabel = isCustom && box.SectionKey.StartsWith("CustomLabel_", StringComparison.OrdinalIgnoreCase);
         BasicCustomTextRow.Visibility = isCustomLabel ? Visibility.Visible : Visibility.Collapsed;
         if (isCustomLabel)
+        {
             InspBasicLabelBox.Text = box.LabelText ?? string.Empty;
+            _suppressLabelFontSync = true;
+            InspBasicLabelFontCombo.SelectedItem = box.FontName ?? "G_FontMedium";
+            _suppressLabelFontSync = false;
+        }
         RestoreSingleElementBtn.Visibility = isCustom ? Visibility.Collapsed : Visibility.Visible;
+        DuplicateCustomElementBtn.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
         DeleteCustomElementBtn.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
 
         AiChatPanel.RefreshContextBadge();
@@ -1477,7 +1498,7 @@ public partial class MainWindow : Window
         sbSlider.PreviewMouseLeftButtonUp += (_, _) =>
         {
             if (HudZonePresetsService.SetScoreboardOpacity(_activeProjectRoot, (int)sbSlider.Value))
-                RefreshAfterTokenEdit("resource/ui/scoreboard.res");
+                RefreshZoneAfterPresetEdit("resource/ui/scoreboard.res");
         };
 
         var sbWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -1490,7 +1511,7 @@ public partial class MainWindow : Window
                 if (ok)
                 {
                     sbSlider.Value = HudZonePresetsService.ReadScoreboardOpacity(_activeProjectRoot);
-                    RefreshAfterTokenEdit("resource/ui/scoreboard.res");
+                    RefreshZoneAfterPresetEdit("resource/ui/scoreboard.res");
                 }
                 ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
             };
@@ -1510,7 +1531,7 @@ public partial class MainWindow : Window
         ovSlider.PreviewMouseLeftButtonUp += (_, _) =>
         {
             if (HudZonePresetsService.SetMainMenuOverlayOpacity(_activeProjectRoot, (int)ovSlider.Value))
-                RefreshAfterTokenEdit("resource/clientscheme_colors.res");
+                RefreshZoneAfterPresetEdit("resource/ui/mainmenuoverride.res");
         };
 
         var menuWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -1523,7 +1544,7 @@ public partial class MainWindow : Window
                 if (ok)
                 {
                     ovSlider.Value = HudZonePresetsService.ReadMainMenuOverlayOpacity(_activeProjectRoot);
-                    RefreshAfterTokenEdit("resource/ui/mainmenuoverride.res");
+                    RefreshZoneAfterPresetEdit("resource/ui/mainmenuoverride.res");
                 }
                 ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
             };
@@ -1645,7 +1666,8 @@ public partial class MainWindow : Window
             {
                 VtfEncoder.ApplyMainMenuBackground(_activeProjectRoot, hudRef);
                 Wireframe.LoadProjectAssets(_activeProjectRoot);
-                RefreshAfterTokenEdit("resource/ui/mainmenuoverride.res");
+                RefreshZoneAfterPresetEdit("resource/ui/mainmenuoverride.res");
+                BuildQuickTokensPanel();
                 ShowToast($"Fondo VTF ({targetW}x{targetH}) aplicado al Menú Principal", ToastKind.Success);
             }
             else
@@ -1661,6 +1683,32 @@ public partial class MainWindow : Window
         }
     }
 
+    private void RefreshZoneAfterPresetEdit(string targetRelativePath)
+    {
+        RefreshSchemeAndFiles();
+        if (_editorMode == HudEditorMode.BasicVisual &&
+            (_isCompositeHudView || !string.Equals(_activeRelativePath, targetRelativePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            var full = Path.Combine(_activeProjectRoot, targetRelativePath.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(full))
+            {
+                _isCompositeHudView = false;
+                OpenFile(full);
+            }
+        }
+        else if (string.Equals(_activeRelativePath, targetRelativePath, StringComparison.OrdinalIgnoreCase) && _activeFilePath != null)
+        {
+            OpenFile(_activeFilePath);
+        }
+        else if (_activeVdfDoc != null || _isCompositeHudView)
+        {
+            RefreshWireframeAndDiagnostics();
+        }
+
+        if (_netCon.IsConnected)
+            _netCon.RequestReloadSchemeDebounced();
+    }
+
     private void SaveAndReload_Click(object sender, RoutedEventArgs e)
     {
         if (_activeFilePath == null) return;
@@ -1673,6 +1721,8 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrEmpty(_activeFilePath)) return;
         File.WriteAllText(_activeFilePath, CodeEditor.Text);
+        if (string.Equals(_activeRelativePath, "resource/ui/huditemeffectmeter.res", StringComparison.OrdinalIgnoreCase))
+            HudEffectMetersService.SyncAllMetersFromBase(_activeProjectRoot);
         SetDirty(false);
         UpdateModifiedBadge();
         UpdateActiveTreeNodeModifiedFlag();
@@ -2392,6 +2442,78 @@ public partial class MainWindow : Window
         ApplyInspector_Click(this, new RoutedEventArgs());
     }
 
+    private void ResetZoom_Click(object sender, RoutedEventArgs e)
+    {
+        Wireframe.ResetZoomAndPan();
+    }
+
+    private void Wireframe_MultiBoxesMoved(object? sender, (IReadOnlyList<SolvedControlBox> Boxes, double DeltaX, double DeltaY) e)
+    {
+        if (e.Boxes.Count == 0 || (Math.Abs(e.DeltaX) < 0.25 && Math.Abs(e.DeltaY) < 0.25)) return;
+        double vw = VguiLayoutSolver.GetVirtualWidth(_aspectRatio);
+        double vh = VguiLayoutSolver.VirtualHeight;
+
+        var touchedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in e.Boxes.GroupBy(b => b.SourceFilePath ?? _activeFilePath ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrEmpty(group.Key) || !File.Exists(group.Key)) continue;
+            var doc = VdfParser.ParseFile(group.Key);
+            if (doc.PrimarySection == null) continue;
+            foreach (var box in group)
+                HudControlGrouping.MoveControlGroup(doc.PrimarySection, box.SectionKey, e.DeltaX, e.DeltaY, vw, vh, _minmode);
+            var text = doc.ToText();
+            File.WriteAllText(group.Key, text);
+            _undoStack.PushSnapshot(group.Key, text);
+            touchedFiles.Add(group.Key);
+        }
+
+        if (_activeFilePath != null && touchedFiles.Contains(_activeFilePath))
+        {
+            var fresh = File.ReadAllText(_activeFilePath);
+            CodeEditor.Text = fresh;
+            _activeVdfDoc = VdfParser.Parse(fresh, _activeFilePath);
+        }
+
+        UpdateUndoRedoButtons();
+        RefreshSchemeAndFiles();
+        RefreshWireframeAndDiagnostics();
+        if (_netCon.IsConnected) _netCon.RequestReloadSchemeDebounced(60);
+        ShowToast($"Movidos {e.Boxes.Count} elementos en grupo", ToastKind.Success);
+    }
+
+    private void CustomLabelAlign_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedBox == null || sender is not Button btn || btn.Tag is not string align) return;
+        EnsureActiveDocForBox(_selectedBox);
+        if (string.IsNullOrEmpty(_activeFilePath)) return;
+        if (HudCustomElementsService.UpdateLabelStyle(_activeFilePath, _selectedBox.SectionKey, align, null))
+            FinishCustomElementMutation(_activeFilePath, _selectedBox.SectionKey, $"Alineación: {align}", selectCreated: true);
+    }
+
+    private void InspBasicLabelFontCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressLabelFontSync || _selectedBox == null || InspBasicLabelFontCombo.SelectedItem is not string fontName) return;
+        EnsureActiveDocForBox(_selectedBox);
+        if (string.IsNullOrEmpty(_activeFilePath)) return;
+        if (HudCustomElementsService.UpdateLabelStyle(_activeFilePath, _selectedBox.SectionKey, null, fontName))
+            FinishCustomElementMutation(_activeFilePath, _selectedBox.SectionKey, $"Fuente: {fontName}", selectCreated: true);
+    }
+
+    private void DuplicateCustomElement_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedBox == null || string.IsNullOrEmpty(_activeProjectRoot)) return;
+        EnsureActiveDocForBox(_selectedBox);
+        if (string.IsNullOrEmpty(_activeFilePath)) return;
+
+        var (ok, createdKey, msg) = HudCustomElementsService.DuplicateCustomElement(_activeFilePath, _selectedBox.SectionKey);
+        if (!ok)
+        {
+            ShowToast(msg, ToastKind.Warning);
+            return;
+        }
+        FinishCustomElementMutation(_activeFilePath, createdKey, msg, selectCreated: true);
+    }
+
     private string ResolveCustomElementTargetPath()
     {
         if (!_isCompositeHudView &&
@@ -2714,6 +2836,82 @@ public partial class MainWindow : Window
     private async void ToggleTf2DrawTree_Click(object sender, RoutedEventArgs e) => await _netCon.SendCommandAsync("vgui_drawtree 1");
     private async void ToggleTf2Minmode_Click(object sender, RoutedEventArgs e) => await _netCon.SendCommandAsync("toggle cl_hud_minmode 0 1");
 
+    private async void NetConQuickCmd_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string cmd) return;
+        await _netCon.SendCommandAsync(cmd);
+        ShowToast($"Enviado a TF2: {cmd}", ToastKind.Info);
+    }
+
+    private void ExportVpk_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot) || !Directory.Exists(_activeProjectRoot)) return;
+        var hudName = Path.GetFileName(_activeProjectRoot.TrimEnd('\\', '/'));
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Exportar HUD como paquete único .VPK para tf/custom",
+            FileName = $"{hudName}.vpk",
+            Filter = "Valve Pack (*.vpk)|*.vpk"
+        };
+        if (dialog.ShowDialog() == true)
+            ExportProjectVpkToPath(dialog.FileName, showModal: true);
+    }
+
+    private (bool Success, string Message) ExportProjectVpkToPath(string vpkPath, bool showModal)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot) || !Directory.Exists(_activeProjectRoot))
+            return (false, "Sin proyecto activo.");
+        var (ok, _, msg) = VpkWriter.ExportToVpk(_activeProjectRoot, vpkPath);
+        AppendNetConLog(msg);
+        if (showModal)
+            MessageBox.Show(msg, "Exportar HUD (.VPK)", MessageBoxButton.OK, MessageBoxImage.Information);
+        else
+            ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
+        return (ok, msg);
+    }
+
+    private void RefreshSnapshotsList()
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot) || !Directory.Exists(_activeProjectRoot))
+        {
+            SnapshotsCombo.ItemsSource = null;
+            return;
+        }
+        var items = _snapshotService.ListSnapshots(_activeProjectRoot);
+        SnapshotsCombo.ItemsSource = items;
+        if (items.Count > 0) SnapshotsCombo.SelectedIndex = 0;
+    }
+
+    private void SaveSnapshot_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot)) return;
+        var (ok, _, msg) = _snapshotService.CreateSnapshot(_activeProjectRoot, SnapshotLabelBox.Text);
+        RefreshSnapshotsList();
+        ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
+    }
+
+    private void RestoreSnapshot_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_activeProjectRoot) || SnapshotsCombo.SelectedItem is not HudSnapshotInfo snap)
+        {
+            ShowToast("Selecciona primero un Snapshot guardado", ToastKind.Info);
+            return;
+        }
+        var (ok, msg) = _snapshotService.RestoreSnapshot(_activeProjectRoot, snap);
+        if (ok)
+        {
+            Wireframe.LoadProjectAssets(_activeProjectRoot);
+            RefreshSchemeAndFiles();
+            BuildQuickTokensPanel();
+            if (_isCompositeHudView)
+                ShowCompositeHud();
+            else if (_activeFilePath != null && File.Exists(_activeFilePath))
+                OpenFile(_activeFilePath);
+            if (_netCon.IsConnected) _netCon.RequestReloadSchemeDebounced(60);
+        }
+        ShowToast(msg, ok ? ToastKind.Success : ToastKind.Warning);
+    }
+
     private void RefreshSoundDeployStatus()
     {
         if (string.IsNullOrEmpty(_activeProjectRoot))
@@ -2835,6 +3033,11 @@ public partial class MainWindow : Window
         else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox)
         {
             Undo_Click(sender, e);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox)
+        {
+            DuplicateCustomElement_Click(sender, new RoutedEventArgs());
             e.Handled = true;
         }
         else if (e.Key == Key.Y && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox)

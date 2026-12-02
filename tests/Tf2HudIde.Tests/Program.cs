@@ -636,11 +636,62 @@ internal static class Program
             Assert(blockedTraversal, "Blocked path traversal in VtfEncoder materialsSubFolder");
             Assert(VtfEncoder.ApplyMainMenuBackground(dest, hudRef), "Linked custom VTF to mainmenuoverride.res Background");
 
+            // Verify Bloque 0 fixes: if_christmas_1/if_halloween_* overridden, ControlName=ImagePanel, o1.6 solver, foreground hidden, menu presets mutate G_MenuPanel & G_MainMenuShader
+            var menuDoc = VdfParser.ParseFile(Path.Combine(dest, "resource", "ui", "mainmenuoverride.res"));
+            var bgSec = menuDoc.PrimarySection?.FindSection("Background");
+            var xmas1Img = bgSec?.FindSection("if_christmas_1")?.GetValue("image");
+            var charVis = menuDoc.PrimarySection?.FindSection("TFCharacterImage")?.GetValue("visible");
+            var friendsVis = menuDoc.PrimarySection?.FindSection("G_FriendsPanel")?.GetValue("visible");
+            Assert(bgSec?.GetValue("ControlName") == "ImagePanel" && xmas1Img == hudRef && charVis == "0" && friendsVis == "0",
+                "ApplyMainMenuBackground overrode seasonal if_christmas_1 and hid TFCharacterImage/G_FriendsPanel");
+
+            var menuBoxes = VguiLayoutSolver.SolveDocument(dest, menuDoc);
+            var bgSolved = menuBoxes.FirstOrDefault(b => b.SectionKey == "Background");
+            Assert(bgSolved != null && bgSolved.Width >= 800 && bgSolved.Children.All(c => !c.SectionKey.StartsWith("if_", StringComparison.OrdinalIgnoreCase)),
+                "VguiLayoutSolver resolved full-width Background and filtered out if_* sub-blocks");
+            Assert(Math.Abs(VguiLayoutSolver.ResolveAxisSize("o1.6", 853, 60, 480) - 768) < 0.01,
+                "Resolved o-prefixed aspect size expression (o1.6 -> 768)");
+
             var (sbOk, _) = HudZonePresetsService.ApplyScoreboardPreset(dest, ScoreboardPresetKind.Comp6v6);
             Assert(sbOk && HudZonePresetsService.SetScoreboardOpacity(dest, 180), "Applied Scoreboard 6v6 preset & opacity");
 
+            var (modOk, _) = HudZonePresetsService.ApplyMainMenuPreset(dest, MainMenuPresetKind.ModernMinimal);
+            var modScheme = SchemeIndexer.Build(dest);
+            var (clsOk, _) = HudZonePresetsService.ApplyMainMenuPreset(dest, MainMenuPresetKind.ClassicFull);
+            var clsDoc = VdfParser.ParseFile(Path.Combine(dest, "resource", "ui", "mainmenuoverride.res"));
             var (menuOk, _) = HudZonePresetsService.ApplyMainMenuPreset(dest, MainMenuPresetKind.CustomBackgroundActive);
-            Assert(menuOk && HudZonePresetsService.SetMainMenuOverlayOpacity(dest, 85), "Applied MainMenu preset & overlay opacity");
+            Assert(modOk && modScheme.Colors["G_MainMenuShader"].A == 185 &&
+                   clsOk && clsDoc.PrimarySection?.FindSection("TFCharacterImage")?.GetValue("visible") == "1" &&
+                   menuOk && HudZonePresetsService.SetMainMenuOverlayOpacity(dest, 85),
+                "MainMenu presets visibly switch G_MainMenuShader, TFCharacterImage, G_FriendsPanel & ColorOverlay");
+
+            // Verify Bloque 1, 3, 4, 5 Core services: HudEffectMetersService, VpkWriter round-trip, Duplicate/Align, HudSnapshotService
+            var meterBase = Path.Combine(dest, "resource", "ui", "huditemeffectmeter.res");
+            var meterSpy = Path.Combine(dest, "resource", "ui", "huditemeffectmeter_spy.res");
+            var spyDoc = VdfParser.ParseFile(meterSpy);
+            spyDoc.PrimarySection?.FindSection("HudItemEffectMeter")?.SetOrAddProperty("ypos", "r32");
+            File.WriteAllText(meterSpy, spyDoc.ToText());
+            var baseDoc = VdfParser.ParseFile(meterBase);
+            baseDoc.PrimarySection?.FindSection("HudItemEffectMeter")?.SetOrAddProperty("ypos", "r99");
+            File.WriteAllText(meterBase, baseDoc.ToText());
+            int syncedMeters = HudEffectMetersService.SyncAllMetersFromBase(dest);
+            Assert(syncedMeters >= 1 && VdfParser.ParseFile(meterSpy).PrimarySection?.FindSection("HudItemEffectMeter")?.GetValue("ypos") == "r99",
+                "HudEffectMetersService synchronized ypos across class meters");
+
+            var snapRoot = Path.Combine(tempDir, "snaps");
+            var snapSvc = new HudSnapshotService(snapRoot);
+            var (snapOk, snapInfo, _) = snapSvc.CreateSnapshot(dest, "BeforeTestEdit");
+            File.WriteAllText(Path.Combine(dest, "resource", "ui", "hudplayerhealth.res"), "\"Temp\" {}");
+            var (restOk, _) = snapSvc.RestoreSnapshot(dest, snapInfo!);
+            Assert(snapOk && snapInfo != null && restOk && File.ReadAllText(Path.Combine(dest, "resource", "ui", "hudplayerhealth.res")).Contains("PlayerStatusHealthValue"),
+                "HudSnapshotService created and restored full HUD snapshot");
+
+            var outVpk = Path.Combine(tempDir, "fid_pack.vpk");
+            var (vpkOk, vpkCount, _) = VpkWriter.ExportToVpk(dest, outVpk);
+            var readInfo = VpkArchiveReader.ExtractEntryBytes(outVpk, "info.vdf");
+            var readCustomVtf = VpkArchiveReader.ExtractEntryBytes(outVpk, "materials/console/my_custom_bg.vtf");
+            Assert(vpkOk && vpkCount > 100 && readInfo != null && readCustomVtf != null && readCustomVtf.Length > 80,
+                "VpkWriter -> VpkArchiveReader single-file .VPK round-trip verified");
 
             var animPath = Path.Combine(dest, "scripts", "toonhudanimations.txt");
             Assert(HudAnimationSimulator.UpdateEventColorAndSpeed(animPath, "HudHealthDyingPulse", "255 90 90 255", 1.5),

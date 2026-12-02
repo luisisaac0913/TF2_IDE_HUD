@@ -188,6 +188,25 @@ public sealed class VguiLayoutSolver
             return killfeed;
         }
 
+        if (rel.Equals("resource/ui/huditemeffectmeter.res", StringComparison.OrdinalIgnoreCase))
+        {
+            return boxes.Where(b =>
+                b.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase) ||
+                b.SectionKey.Equals("HudItemEffectMeter", StringComparison.OrdinalIgnoreCase) ||
+                b.SectionKey.Equals("ItemEffectMeter", StringComparison.OrdinalIgnoreCase) ||
+                b.SectionKey.Equals("ItemEffectMeterLabel", StringComparison.OrdinalIgnoreCase) ||
+                b.SectionKey.Equals("OutlineBorder", StringComparison.OrdinalIgnoreCase) ||
+                b.Visible).OrderBy(b => b.ZPos).ToList();
+        }
+
+        if (rel.Equals("resource/ui/hudmatchstatus.res", StringComparison.OrdinalIgnoreCase))
+        {
+            return boxes.Where(b =>
+                b.SectionKey.StartsWith("Custom", StringComparison.OrdinalIgnoreCase) ||
+                (b.Visible && b.Alpha > 0 &&
+                 !b.SectionKey.Equals("RoundSignModel", StringComparison.OrdinalIgnoreCase))).OrderBy(b => b.ZPos).ToList();
+        }
+
         var filtered = new List<SolvedControlBox>();
         foreach (var box in boxes)
         {
@@ -195,9 +214,12 @@ public sealed class VguiLayoutSolver
             if (!isCustom)
             {
                 bool isFullTransparentContainer = box.Width >= vw * 0.85 && box.Height >= 400 &&
-                    string.IsNullOrWhiteSpace(box.FillColorRaw) && string.IsNullOrWhiteSpace(box.BgColorRaw);
+                    string.IsNullOrWhiteSpace(box.FillColorRaw) &&
+                    string.IsNullOrWhiteSpace(box.BgColorRaw) &&
+                    string.IsNullOrWhiteSpace(box.ImagePath);
                 if (isFullTransparentContainer) continue;
                 if (!box.Visible || box.Alpha == 0) continue;
+                if (box.SectionKey.Equals("icon_generator", StringComparison.OrdinalIgnoreCase)) continue;
                 if (box.X < -200 || box.Y < -200 || box.X > vw + 200 || box.Y > VirtualHeight + 200) continue;
                 if (box.SectionKey.StartsWith("AmmoNoClip", StringComparison.OrdinalIgnoreCase) ||
                     box.SectionKey.Equals("IndividualChargesLabel", StringComparison.OrdinalIgnoreCase) ||
@@ -384,13 +406,27 @@ public sealed class VguiLayoutSolver
 
         foreach (var sec in parentSection.Sections)
         {
-            // Skip meta sections like "Colors" or "If_mvm" pseudo blocks unless they look like controls
+            if (IsVguiConditionalOrMetaSection(sec.Key))
+                continue;
+
             var fieldName = sec.GetValue("fieldName", minmode, platform) ?? sec.Key;
             var controlName = sec.GetValue("ControlName", minmode, platform) ?? string.Empty;
 
-            // Compute width & height first (since cs-/rs- depend on self size!)
-            double w = ResolveAxisSize(sec.GetValue("wide", minmode, platform), parentW, 60);
-            double h = ResolveAxisSize(sec.GetValue("tall", minmode, platform), parentH, 24);
+            // Compute width & height first (handling o-prefixed aspect ratios like "o1.6" or "o0.628")
+            var wideRaw = sec.GetValue("wide", minmode, platform);
+            var tallRaw = sec.GetValue("tall", minmode, platform);
+            double w;
+            double h;
+            if (!string.IsNullOrWhiteSpace(wideRaw) && wideRaw.Trim().StartsWith("o", StringComparison.OrdinalIgnoreCase))
+            {
+                h = ResolveAxisSize(tallRaw, parentH, 24, parentW);
+                w = ResolveAxisSize(wideRaw, parentW, 60, h);
+            }
+            else
+            {
+                w = ResolveAxisSize(wideRaw, parentW, 60, parentH);
+                h = ResolveAxisSize(tallRaw, parentH, 24, w);
+            }
             double x = ResolveAxisPos(sec.GetValue("xpos", minmode, platform), parentW, w, 0);
             double y = ResolveAxisPos(sec.GetValue("ypos", minmode, platform), parentH, h, 0);
 
@@ -499,7 +535,17 @@ public sealed class VguiLayoutSolver
         return result;
     }
 
-    public static double ResolveAxisSize(string? expr, double parentSize, double fallback)
+    private static bool IsVguiConditionalOrMetaSection(string key) =>
+        key.StartsWith("if_", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("Colors", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("Fonts", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("Borders", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("model", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("animation", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("button_kv", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("SaxxySettings", StringComparison.OrdinalIgnoreCase);
+
+    public static double ResolveAxisSize(string? expr, double parentSize, double fallback, double otherAxisSize = 0)
     {
         if (string.IsNullOrWhiteSpace(expr)) return fallback;
         var s = expr.Trim().ToLowerInvariant();
@@ -513,6 +559,11 @@ public sealed class VguiLayoutSolver
         {
             double pct = ParseDouble(s[1..], 1);
             return parentSize * pct;
+        }
+        if (s.StartsWith('o'))
+        {
+            double mult = ParseDouble(s[1..], 1);
+            return (otherAxisSize > 0 ? otherAxisSize : parentSize) * mult;
         }
         return ParseDouble(s, fallback);
     }

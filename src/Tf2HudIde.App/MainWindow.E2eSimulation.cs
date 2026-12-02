@@ -103,7 +103,11 @@ public partial class MainWindow
                 (ZoneKillfeedBtn, "Killfeed", () => Wireframe.SceneBoxes.Count == 1 && Wireframe.SceneBoxes[0].SectionKey == "HudDeathNotice"),
                 (ZoneTargetBtn, "TargetID", () => Wireframe.SceneBoxes.Any(b => b.SectionKey.Contains("Target", StringComparison.OrdinalIgnoreCase))),
                 (ZoneScoreboardBtn, "Scoreboard", () => Wireframe.SceneBoxes.Count >= 1),
-                (ZoneMenuBtn, "Menú", () => Wireframe.SceneBoxes.Count >= 1),
+                (ZoneMenuBtn, "Menú", () => Wireframe.SceneBoxes.Count >= 1 && Wireframe.SceneBoxes.All(b => !b.SectionKey.StartsWith("if_", StringComparison.OrdinalIgnoreCase))),
+                (ZoneMatchBtn, "Match HUD", () => Wireframe.SceneBoxes.Count >= 1),
+                (ZoneMetersBtn, "Medidores", () => Wireframe.SceneBoxes.Any(b => b.SectionKey.Contains("ItemEffectMeter", StringComparison.OrdinalIgnoreCase))),
+                (ZoneFreezeBtn, "FreezeCam", () => Wireframe.SceneBoxes.Count >= 1),
+                (ZoneClassesBtn, "Selección de Clase", () => Wireframe.SceneBoxes.Count >= 1),
                 (ZoneAllBtn, "Todo el HUD", () => _isCompositeHudView && Wireframe.SceneBoxes.Count > 5)
             };
 
@@ -270,9 +274,25 @@ public partial class MainWindow
                 Wireframe_BoxSelected(this, lblSelected);
                 InspBasicLabelBox.Text = "HUD SIMULADO OK";
                 ApplyBasicText_Click(this, new RoutedEventArgs());
+                var centerAlignBtn = FindVisualChildren<Button>(BasicCustomTextRow).First(b => b.Content?.ToString() == "Centro");
+                ClickBtn(centerAlignBtn);
+                InspBasicLabelFontCombo.SelectedItem = "G_FontBig";
                 await WaitForUiRenderAsync();
-                labelTextUpdated = Wireframe.SceneBoxes.Any(b => b.SectionKey == lblSelected.SectionKey && b.LabelText == "HUD SIMULADO OK");
+                labelTextUpdated = Wireframe.SceneBoxes.Any(b => b.SectionKey == lblSelected.SectionKey && b.LabelText == "HUD SIMULADO OK" && b.FontName == "G_FontBig");
             }
+
+            // Zoom/Pan/Reset + Duplicar Ctrl+D
+            Wireframe.SetZoomFactor(1.75);
+            bool zoomed = Math.Abs(Wireframe.ZoomFactor - 1.75) < 0.01 && ZoomResetBtn.Content?.ToString() == "Zoom: 175%";
+            ResetZoom_Click(this, new RoutedEventArgs());
+            bool zoomReset = Math.Abs(Wireframe.ZoomFactor - 1.0) < 0.01 && ZoomResetBtn.Content?.ToString() == "Zoom: 100%";
+            if (lblSelected != null)
+            {
+                Wireframe_BoxSelected(this, lblSelected);
+                DuplicateCustomElement_Click(this, new RoutedEventArgs());
+                await WaitForUiRenderAsync();
+            }
+            bool duplicatedOk = Wireframe.SceneBoxes.Count(b => b.SectionKey.StartsWith("CustomLabel_", StringComparison.OrdinalIgnoreCase)) >= 2;
 
             // Simular Drag-and-Drop en WireframeCanvas + Posición Rápida + Escalar + Visibilidad + Eliminar
             var customBox = Wireframe.SceneBoxes.FirstOrDefault(b => b.SectionKey.StartsWith("CustomBox_", StringComparison.OrdinalIgnoreCase));
@@ -315,12 +335,12 @@ public partial class MainWindow
                 if (xhBtns.Count > 1) ClickBtn(xhBtns[1]);
             }
             bool tvmEnabled = _guideService!.GetTransparentViewmodelsEnabled(hudPath);
-            Log("+ Agregar & Inspector", "CustomBox/Label/Bar + Texto + Drag + Escala + Eliminar + Mira + TVM",
-                labelTextUpdated && movedCustomBox && deletedBar && protectedNative && tvmEnabled,
-                $"CustomBoxMoved={movedCustomBox}, LabelEdited={labelTextUpdated}, DeletedBar={deletedBar}, TVM={tvmEnabled}");
+            Log("+ Agregar & Inspector", "CustomBox/Label/Bar + Texto/Alineación/Fuente + Duplicar + Zoom + Drag + Escala + Eliminar + Mira + TVM",
+                labelTextUpdated && zoomed && zoomReset && duplicatedOk && movedCustomBox && deletedBar && protectedNative && tvmEnabled,
+                $"CustomBoxMoved={movedCustomBox}, LabelEdited={labelTextUpdated}, Duplicated={duplicatedOk}, ZoomReset={zoomReset}, DeletedBar={deletedBar}, TVM={tvmEnabled}");
 
             // =========================================================================
-            // FASE 6: TF2 Y AUDIO (Juego | Sonidos .WAV | Rutas + Directory Junction)
+            // FASE 6: TF2 Y AUDIO (Juego | Sonidos .WAV | Rutas + Junction + Snapshots + .VPK)
             // =========================================================================
             ClickToggle(NavDeploy, true);
             await WaitForUiRenderAsync();
@@ -337,6 +357,17 @@ public partial class MainWindow
             await WaitForUiRenderAsync();
             bool junctionLinked = Directory.Exists(Path.Combine(fakeTfCustom, "sim_tf2hud"));
 
+            // Snapshots + Quick NetCon + Export .VPK
+            SnapshotLabelBox.Text = "SimCheckpoint";
+            SaveSnapshot_Click(this, new RoutedEventArgs());
+            bool snapSaved = SnapshotsCombo.Items.Count >= 1;
+            var quickBtn = FindVisualChildren<Button>(DeployGamePanel).First(b => b.Content?.ToString() == "Modelo 3D HUD");
+            ClickBtn(quickBtn);
+            var tempVpk = Path.Combine(simRoot, "SimE2EHud.vpk");
+            var (vpkOk, _) = ExportProjectVpkToPath(tempVpk, showModal: false);
+            bool vpkValid = vpkOk && VpkArchiveReader.ExtractEntryBytes(tempVpk, "info.vdf") != null;
+            RestoreSnapshot_Click(this, new RoutedEventArgs());
+
             ClickToggle(DeployTabAudioBtn, true);
             await WaitForUiRenderAsync();
             File.WriteAllBytes(tempWavHit, BuildMinimalPcmWavBytes(44100, 16, 1, 2205));
@@ -349,9 +380,9 @@ public partial class MainWindow
             if (delAudioBtns.Count >= 2) ClickBtn(delAudioBtns[1]); // remove killsound, keep hitsound
             bool audioOk = File.Exists(Tf2SoundDeployer.GetSlotAbsolutePath(hudPath, Tf2SoundSlot.Hitsound)) &&
                            !File.Exists(Tf2SoundDeployer.GetSlotAbsolutePath(hudPath, Tf2SoundSlot.Killsound));
-            Log("TF2 y Audio", "Rutas + Junction tf/custom + Hitsound/Killsound .WAV + Reproducir/Borrar",
-                junctionLinked && audioOk,
-                $"Junction={junctionLinked}, Hit={HitsoundStatusText.Text}");
+            Log("TF2 y Audio", "Rutas + Junction tf/custom + Snapshots + Export .VPK + NetCon + Hitsound/Killsound .WAV",
+                junctionLinked && snapSaved && vpkValid && audioOk,
+                $"Junction={junctionLinked}, Snapshot={snapSaved}, VPK={vpkValid}, Hit={HitsoundStatusText.Text}");
 
             // =========================================================================
             // FASE 7: GUÍAS DE USUARIO + CHAT IA (BYOK + ACCIONES CST)
@@ -570,6 +601,12 @@ public partial class MainWindow
         finally
         {
             _projectManager?.RemoveFromRecent(hudPath);
+            var snapsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tf2HudIde", "snapshots");
+            if (Directory.Exists(snapsRoot))
+            {
+                foreach (var dir in Directory.GetDirectories(snapsRoot, "SimE2EHud_*"))
+                    DeleteDirectoryWithJunctionSafety(dir);
+            }
             if (Directory.Exists(simRoot))
             {
                 DeleteDirectoryWithJunctionSafety(simRoot);

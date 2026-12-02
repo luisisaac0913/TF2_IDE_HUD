@@ -430,12 +430,48 @@
                                                     <TextBlock Text="Recargar HUD en TF2"/>
                                                 </StackPanel>
                                             </Button>
+                                            <Button Style="{StaticResource DuoSecondaryButton}" Click="ExportVpk_Click" Margin="0,0,0,6">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconCheck}" Width="13" Height="13" Stretch="Uniform" Fill="{DynamicResource DuoPurpleBrush}" Margin="0,0,6,0"/>
+                                                    <TextBlock Text="Exportar a .VPK único"/>
+                                                </StackPanel>
+                                            </Button>
                                             <Button Style="{StaticResource DuoSecondaryButton}" Click="CreateWorkCopy_Click">
                                                 <StackPanel Orientation="Horizontal">
                                                     <Path Data="{StaticResource IconReset}" Width="13" Height="13" Stretch="Uniform" Fill="{DynamicResource DuoGreenBrush}" Margin="0,0,6,0"/>
                                                     <TextBlock Text="Nueva copia limpia"/>
                                                 </StackPanel>
                                             </Button>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Pruebas Rápidas en TF2" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
+                                            <TextBlock Text="Envía comandos comunes directo a TF2 conectado por NetCon."
+                                                       TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6"/>
+                                            <WrapPanel>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="map itemtest" FontSize="10.5" Padding="7,4" Margin="0,0,4,4" Click="NetConQuickCmd_Click" Tag="map itemtest"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="Modelo 3D HUD" FontSize="10.5" Padding="7,4" Margin="0,0,4,4" Click="NetConQuickCmd_Click" Tag="toggle cl_hud_playerclass_use_playermodel 0 1"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="Daño agrupado" FontSize="10.5" Padding="7,4" Margin="0,0,4,4" Click="NetConQuickCmd_Click" Tag="toggle hud_combattext_batching 0 1"/>
+                                                <Button Style="{StaticResource DuoSecondaryButton}" Content="TargetID opaco" FontSize="10.5" Padding="7,4" Margin="0,0,0,4" Click="NetConQuickCmd_Click" Tag="tf_hud_target_id_alpha 200"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource DuoCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Puntos de Guardado (Snapshots)" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox x:Name="SnapshotLabelBox" Style="{StaticResource DuoInputBox}" Text="Antes de editar" Margin="0,0,4,0" FontSize="11"/>
+                                                <Button Grid.Column="1" Style="{StaticResource DuoBlueButton}" Content="Guardar" Padding="9,4" FontSize="11" Click="SaveSnapshot_Click"/>
+                                            </Grid>
+                                            <ComboBox x:Name="SnapshotsCombo" FontSize="11" Margin="0,0,0,6" DisplayMemberPath="Label"/>
+                                            <Button Style="{StaticResource DuoSecondaryButton}" Content="Restaurar Snapshot seleccionado" FontSize="11" Padding="8,4" Click="RestoreSnapshot_Click"/>
                                         </StackPanel>
                                     </Border>
 
@@ -640,6 +676,10 @@
                         <RadioButton x:Name="ZoneTargetBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="TargetID" Click="BasicZone_Click" Tag="resource/ui/targetid.res"/>
                         <RadioButton x:Name="ZoneScoreboardBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Scoreboard" Click="BasicZone_Click" Tag="resource/ui/scoreboard.res"/>
                         <RadioButton x:Name="ZoneMenuBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Menú" Click="BasicZone_Click" Tag="resource/ui/mainmenuoverride.res"/>
+                        <RadioButton x:Name="ZoneMatchBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Match" Click="BasicZone_Click" Tag="resource/ui/hudmatchstatus.res"/>
+                        <RadioButton x:Name="ZoneMetersBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Medidores" Click="BasicZone_Click" Tag="resource/ui/huditemeffectmeter.res"/>
+                        <RadioButton x:Name="ZoneFreezeBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="FreezeCam" Click="BasicZone_Click" Tag="resource/ui/freezepanel_basic.res"/>
+                        <RadioButton x:Name="ZoneClassesBtn" Style="{StaticResource DuoPillToggle}" GroupName="BasicZone" FontSize="11" Padding="8,3" Margin="2" Content="Clases" Click="BasicZone_Click" Tag="resource/ui/classselection.res"/>
                     </WrapPanel>
                 </Border>
 
@@ -772,6 +812,10 @@
                                         </StackPanel>
                                     </Border>
                                 </Popup>
+
+                                <Button x:Name="ZoomResetBtn" Style="{StaticResource DuoSecondaryButton}" Content="Zoom: 100%"
+                                        FontSize="10.5" Padding="8,4" Margin="6,1,0,1" Click="ResetZoom_Click"
+                                        ToolTip="Rueda del ratón para Zoom · Botón central o Espacio+Arrastrar para Pan · Clic para restablecer 100%"/>
                             </WrapPanel>
                         </Border>
 
@@ -874,7 +918,7 @@
 
                                     <StackPanel x:Name="BasicCustomTextRow" Visibility="Collapsed" Margin="0,0,0,8">
                                         <TextBlock Text="Texto visible" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
-                                        <Grid>
+                                        <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
@@ -883,6 +927,17 @@
                                             <Button Grid.Column="1" Style="{StaticResource DuoBlueButton}" Padding="10,4" Content="OK"
                                                     Click="ApplyBasicText_Click" ToolTip="Actualizar texto de la etiqueta"/>
                                         </Grid>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Style="{StaticResource DuoSecondaryButton}" Content="Izq" FontSize="10.5" Padding="4,3" Margin="0,0,2,0" Click="CustomLabelAlign_Click" Tag="west"/>
+                                            <Button Grid.Column="1" Style="{StaticResource DuoSecondaryButton}" Content="Centro" FontSize="10.5" Padding="4,3" Margin="2,0" Click="CustomLabelAlign_Click" Tag="center"/>
+                                            <Button Grid.Column="2" Style="{StaticResource DuoSecondaryButton}" Content="Der" FontSize="10.5" Padding="4,3" Margin="2,0,0,0" Click="CustomLabelAlign_Click" Tag="east"/>
+                                        </Grid>
+                                        <ComboBox x:Name="InspBasicLabelFontCombo" Margin="0,6,0,0" FontSize="11" SelectionChanged="InspBasicLabelFontCombo_SelectionChanged"/>
                                     </StackPanel>
 
                                     <CheckBox x:Name="InspBasicVisible" Content="Mostrar elemento en pantalla"
@@ -895,6 +950,11 @@
                                                   Fill="{DynamicResource DuoOrangeBrush}" Margin="0,0,6,0"/>
                                             <TextBlock Text="Restaurar solo este elemento" FontSize="11.5"/>
                                         </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="DuplicateCustomElementBtn" Visibility="Collapsed" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="8,5" Margin="0,6,0,0"
+                                            Click="DuplicateCustomElement_Click" ToolTip="Duplicar este elemento personalizado (Ctrl+D)">
+                                        <TextBlock Text="Duplicar elemento (Ctrl+D)" FontSize="11.5" FontWeight="SemiBold"/>
                                     </Button>
 
                                     <Button x:Name="DeleteCustomElementBtn" Visibility="Collapsed" Style="{StaticResource DuoSecondaryButton}" MinHeight="30" Padding="8,5" Margin="0,6,0,0"

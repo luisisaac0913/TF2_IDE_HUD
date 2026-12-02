@@ -53,11 +53,15 @@ public sealed class WireframeCanvas : FrameworkElement
     // Viewport transform cache
     private Rect _viewportRect;
     private double _scale = 1.0;
+    private double _zoomFactor = 1.0;
+    private Point _panOffset = new(0, 0);
+    private readonly HashSet<string> _selectedKeys = new(StringComparer.OrdinalIgnoreCase);
 
-    // Drag / Resize / Snap state
-    private enum DragMode { None, Move, Resize }
+    // Drag / Resize / Snap / Pan state
+    private enum DragMode { None, Move, Resize, Pan }
     private DragMode _dragMode = DragMode.None;
     private Point _dragStartMouse;
+    private Point _panStartOffset;
     private SolvedControlBox? _dragBox;
     private double _dragOrigX, _dragOrigY, _dragOrigW, _dragOrigH;
     private readonly List<(string SectionKey, string? SourceFile, double OrigX, double OrigY)> _dragGroupSiblings = [];
@@ -66,6 +70,8 @@ public sealed class WireframeCanvas : FrameworkElement
 
     public event EventHandler<SolvedControlBox?>? BoxSelected;
     public event EventHandler<(SolvedControlBox Box, double NewX, double NewY, double NewW, double NewH)>? BoxGeometryCommitted;
+    public event EventHandler<(IReadOnlyList<SolvedControlBox> Boxes, double DeltaX, double DeltaY)>? MultiBoxesMoved;
+    public event EventHandler<double>? ZoomChanged;
 
     public WireframeCanvas()
     {
@@ -165,7 +171,32 @@ public sealed class WireframeCanvas : FrameworkElement
     public string? SelectedKey
     {
         get => _selectedKey;
-        set { _selectedKey = value; InvalidateVisual(); }
+        set
+        {
+            _selectedKey = value;
+            _selectedKeys.Clear();
+            if (!string.IsNullOrEmpty(value)) _selectedKeys.Add(value);
+            InvalidateVisual();
+        }
+    }
+
+    public IReadOnlyCollection<string> SelectedKeys => _selectedKeys;
+
+    public double ZoomFactor => _zoomFactor;
+
+    public void ResetZoomAndPan()
+    {
+        _zoomFactor = 1.0;
+        _panOffset = new Point(0, 0);
+        ZoomChanged?.Invoke(this, _zoomFactor);
+        InvalidateVisual();
+    }
+
+    public void SetZoomFactor(double factor)
+    {
+        _zoomFactor = Math.Clamp(factor, 0.5, 4.0);
+        ZoomChanged?.Invoke(this, _zoomFactor);
+        InvalidateVisual();
     }
 
     public IReadOnlyList<SolvedControlBox> SceneBoxes => _boxes;
@@ -214,12 +245,12 @@ public sealed class WireframeCanvas : FrameworkElement
         double pad = 28;
         double availW = Math.Max(40, w - pad * 2);
         double availH = Math.Max(40, h - pad * 2);
-        _scale = Math.Min(availW / vw, availH / vh);
+        _scale = Math.Min(availW / vw, availH / vh) * _zoomFactor;
 
         double drawW = vw * _scale;
         double drawH = vh * _scale;
-        double vx = (w - drawW) / 2.0;
-        double vy = (h - drawH) / 2.0;
+        double vx = (w - drawW) / 2.0 + _panOffset.X;
+        double vy = (h - drawH) / 2.0 + _panOffset.Y;
         _viewportRect = new Rect(vx, vy, drawW, drawH);
 
         Brush frameFill = _backdropMode switch
@@ -382,13 +413,15 @@ public sealed class WireframeCanvas : FrameworkElement
                 Math.Max(4, box.Width * _scale),
                 Math.Max(4, box.Height * _scale));
 
-            bool isSelected = string.Equals(box.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase);
+            bool isSelected = string.Equals(box.SectionKey, _selectedKey, StringComparison.OrdinalIgnoreCase) ||
+                              _selectedKeys.Contains(box.SectionKey);
             bool isHovered = string.Equals(box.SectionKey, _hoveredKey, StringComparison.OrdinalIgnoreCase);
 
             bool isFullScreenContainer = box.Width >= _viewportRect.Width / _scale * 0.92 &&
                                          box.Height >= 440 &&
                                          string.IsNullOrWhiteSpace(box.FillColorRaw) &&
-                                         string.IsNullOrWhiteSpace(box.BgColorRaw);
+                                         string.IsNullOrWhiteSpace(box.BgColorRaw) &&
+                                         string.IsNullOrWhiteSpace(box.ImagePath);
 
             double animAlphaFactor = 1.0;
             if (_activeAnimFrame != null)
@@ -466,7 +499,18 @@ public sealed class WireframeCanvas : FrameworkElement
             if (rect.Width > 18 && rect.Height > 12)
             {
                 bool skipDuplicateCompanionText = _groupShadows && HudControlGrouping.IsShadowOrBgKey(box.SectionKey);
-                if (!skipDuplicateCompanionText && _mockInGame && !isFullScreenContainer &&
+                if (_mockInGame && box.SectionKey.Equals("G_MenuPanel", StringComparison.OrdinalIgnoreCase))
+                {
+                    DrawMenuPanelMock(dc, rect);
+                }
+                else if (_mockInGame &&
+                         (box.SectionKey.Equals("RedPlayerList", StringComparison.OrdinalIgnoreCase) ||
+                          box.SectionKey.Equals("BluePlayerList", StringComparison.OrdinalIgnoreCase)))
+                {
+                    bool isBlue = box.SectionKey.StartsWith("Blue", StringComparison.OrdinalIgnoreCase);
+                    DrawScoreboardListMock(dc, rect, isBlue);
+                }
+                else if (!skipDuplicateCompanionText && _mockInGame && !isFullScreenContainer &&
                     (box.ControlName.Contains("Label", StringComparison.OrdinalIgnoreCase) ||
                      box.SectionKey.Equals("HudDeathNotice", StringComparison.OrdinalIgnoreCase) ||
                      !string.IsNullOrWhiteSpace(box.LabelText)))
@@ -634,6 +678,72 @@ public sealed class WireframeCanvas : FrameworkElement
         dc.DrawText(victimFt, new Point(startX + killerFt.Width + iconFt.Width, textY));
     }
 
+    private void DrawMenuPanelMock(DrawingContext dc, Rect rect)
+    {
+        var items = new[] { ("ARTÍCULOS", true), ("TIENDA", false), ("OPCIONES", false), ("OPC. AVANZADAS", false) };
+        double btnH = Math.Clamp((rect.Height - 16) / items.Length, 14, 28);
+        double gap = 3;
+        var font = _fontLoader.ResolveFontFamily("TF2 Secondary");
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double fontPx = Math.Clamp(btnH * 0.52, 8, 13);
+
+        for (int i = 0; i < items.Length; i++)
+        {
+            double by = rect.Y + 4 + i * (btnH + gap);
+            if (by + btnH > rect.Bottom) break;
+            var r = new Rect(rect.X + 4, by, Math.Max(20, rect.Width - 8), btnH);
+            var bg = items[i].Item2 ? Color.FromArgb(235, 165, 58, 48) : Color.FromArgb(230, 224, 212, 196);
+            var fg = items[i].Item2 ? Colors.White : Color.FromRgb(42, 36, 32);
+            dc.DrawRoundedRectangle(new SolidColorBrush(bg), new Pen(new SolidColorBrush(Color.FromRgb(30, 26, 22)), 1), r, 3, 3);
+            var ft = new FormattedText(items[i].Item1, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new Typeface(font, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), fontPx, new SolidColorBrush(fg), dpi)
+            {
+                MaxLineCount = 1,
+                MaxTextWidth = Math.Max(10, r.Width - 12),
+                Trimming = TextTrimming.CharacterEllipsis
+            };
+            dc.DrawText(ft, new Point(r.X + 8, r.Y + Math.Max(1, (r.Height - ft.Height) / 2.0)));
+        }
+    }
+
+    private void DrawScoreboardListMock(DrawingContext dc, Rect rect, bool isBlue)
+    {
+        var rows = isBlue
+            ? new[] { ("Scout_BLU", "38", "19"), ("Soldier_BLU", "31", "24"), ("Demoman_BLU", "27", "31"), ("Medic_BLU", "25", "18"), ("Sniper_BLU", "14", "42") }
+            : new[] { ("Scout_RED", "42", "16"), ("Soldier_RED", "35", "22"), ("Pyro_RED", "29", "28"), ("Medic_RED", "26", "19"), ("Spy_RED", "18", "35") };
+
+        Color teamCol = isBlue ? Color.FromRgb(82, 128, 165) : Color.FromRgb(189, 58, 58);
+        if (_scheme != null && _scheme.Colors.TryGetValue(isBlue ? "G_ScoreboardBlue" : "G_ScoreboardRed", out var sc))
+            teamCol = Color.FromArgb(Math.Max((byte)95, sc.A), sc.R, sc.G, sc.B);
+
+        var font = _fontLoader.ResolveFontFamily("TF2 Secondary");
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double rowH = Math.Clamp(rect.Height / 10.0, 12, 22);
+        double fontPx = Math.Clamp(rowH * 0.56, 8, 12);
+
+        for (int i = 0; i < rows.Length; i++)
+        {
+            double ry = rect.Y + 4 + i * (rowH + 2);
+            if (ry + rowH > rect.Bottom) break;
+            var r = new Rect(rect.X + 4, ry, Math.Max(20, rect.Width - 8), rowH);
+            byte rowAlpha = (byte)(i % 2 == 0 ? 150 : 110);
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(rowAlpha, teamCol.R, teamCol.G, teamCol.B)), null, r, 2, 2);
+
+            var (name, score, ping) = rows[i];
+            var nameFt = new FormattedText(name, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new Typeface(font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), fontPx, Brushes.White, dpi)
+            {
+                MaxLineCount = 1,
+                MaxTextWidth = Math.Max(10, r.Width * 0.55),
+                Trimming = TextTrimming.CharacterEllipsis
+            };
+            var statFt = new FormattedText($"{score}   {ping}ms", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new Typeface(font, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), fontPx, new SolidColorBrush(Color.FromRgb(235, 225, 200)), dpi);
+            dc.DrawText(nameFt, new Point(r.X + 8, r.Y + Math.Max(0, (r.Height - nameFt.Height) / 2.0)));
+            dc.DrawText(statFt, new Point(Math.Max(r.X + 8, r.Right - statFt.Width - 8), r.Y + Math.Max(0, (r.Height - statFt.Height) / 2.0)));
+        }
+    }
+
     private string? ResolveStateTokenColor(SolvedControlBox box)
     {
         var key = box.FieldName;
@@ -740,10 +850,64 @@ public sealed class WireframeCanvas : FrameworkElement
         return fallbackBrush is SolidColorBrush sc ? sc.Color : Color.FromRgb(28, 176, 246);
     }
 
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        double factor = e.Delta > 0 ? 1.12 : 1.0 / 1.12;
+        double oldZoom = _zoomFactor;
+        double newZoom = Math.Clamp(oldZoom * factor, 0.5, 4.0);
+        if (Math.Abs(newZoom - oldZoom) < 0.001) return;
+
+        var cursor = e.GetPosition(this);
+        double ratio = newZoom / oldZoom;
+        double cx = ActualWidth / 2.0;
+        double cy = ActualHeight / 2.0;
+        _panOffset = new Point(
+            cursor.X - cx - (cursor.X - cx - _panOffset.X) * ratio,
+            cursor.Y - cy - (cursor.Y - cy - _panOffset.Y) * ratio);
+        _zoomFactor = newZoom;
+        ZoomChanged?.Invoke(this, _zoomFactor);
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.ChangedButton == MouseButton.Middle)
+        {
+            _dragMode = DragMode.Pan;
+            _dragStartMouse = e.GetPosition(this);
+            _panStartOffset = _panOffset;
+            Cursor = Cursors.ScrollAll;
+            CaptureMouse();
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnMouseUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.ChangedButton == MouseButton.Middle && _dragMode == DragMode.Pan)
+        {
+            _dragMode = DragMode.None;
+            Cursor = Cursors.Arrow;
+            ReleaseMouseCapture();
+            e.Handled = true;
+        }
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
         var pt = e.GetPosition(this);
+
+        if (_dragMode == DragMode.Pan)
+        {
+            _panOffset = new Point(_panStartOffset.X + (pt.X - _dragStartMouse.X), _panStartOffset.Y + (pt.Y - _dragStartMouse.Y));
+            InvalidateVisual();
+            return;
+        }
 
         if (_dragMode != DragMode.None && _dragBox != null && _scale > 0)
         {
@@ -782,8 +946,30 @@ public sealed class WireframeCanvas : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         Focus();
         var pt = e.GetPosition(this);
+        if (Keyboard.IsKeyDown(Key.Space))
+        {
+            _dragMode = DragMode.Pan;
+            _dragStartMouse = pt;
+            _panStartOffset = _panOffset;
+            Cursor = Cursors.ScrollAll;
+            CaptureMouse();
+            return;
+        }
+
         var hit = HitTestBox(pt, out bool onResizeHandle);
+        if (hit != null && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+        {
+            if (!_selectedKeys.Add(hit.SectionKey))
+                _selectedKeys.Remove(hit.SectionKey);
+            _selectedKey = _selectedKeys.LastOrDefault();
+            BoxSelected?.Invoke(this, hit);
+            InvalidateVisual();
+            return;
+        }
+
         _selectedKey = hit?.SectionKey;
+        _selectedKeys.Clear();
+        if (hit != null) _selectedKeys.Add(hit.SectionKey);
         BoxSelected?.Invoke(this, hit);
 
         if (hit != null)
@@ -807,6 +993,16 @@ public sealed class WireframeCanvas : FrameworkElement
                         _dragGroupSiblings.Add((other.SectionKey, other.SourceFilePath, other.X, other.Y));
                 }
             }
+            if (_selectedKeys.Count > 1 && _dragMode == DragMode.Move)
+            {
+                foreach (var multiKey in _selectedKeys)
+                {
+                    if (string.Equals(multiKey, hit.SectionKey, StringComparison.OrdinalIgnoreCase)) continue;
+                    var other = _boxes.FirstOrDefault(b => string.Equals(b.SectionKey, multiKey, StringComparison.OrdinalIgnoreCase));
+                    if (other != null)
+                        _dragGroupSiblings.Add((other.SectionKey, other.SourceFilePath, other.X, other.Y));
+                }
+            }
 
             CaptureMouse();
         }
@@ -816,6 +1012,13 @@ public sealed class WireframeCanvas : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_dragMode == DragMode.Pan)
+        {
+            _dragMode = DragMode.None;
+            Cursor = Cursors.Arrow;
+            ReleaseMouseCapture();
+            return;
+        }
         if (_dragMode != DragMode.None && _dragBox != null)
         {
             var pt = e.GetPosition(this);
@@ -835,7 +1038,16 @@ public sealed class WireframeCanvas : FrameworkElement
                 }
                 double nw = _dragMode == DragMode.Resize ? Math.Max(4, _dragOrigW + dx) : _dragOrigW;
                 double nh = _dragMode == DragMode.Resize ? Math.Max(4, _dragOrigH + dy) : _dragOrigH;
-                BoxGeometryCommitted?.Invoke(this, (_dragBox, nx, ny, nw, nh));
+
+                if (_dragMode == DragMode.Move && _selectedKeys.Count > 1)
+                {
+                    var movedList = _boxes.Where(b => _selectedKeys.Contains(b.SectionKey)).ToList();
+                    MultiBoxesMoved?.Invoke(this, (movedList, nx - _dragOrigX, ny - _dragOrigY));
+                }
+                else
+                {
+                    BoxGeometryCommitted?.Invoke(this, (_dragBox, nx, ny, nw, nh));
+                }
             }
         }
         _dragMode = DragMode.None;

@@ -130,13 +130,70 @@ public static class VtfEncoder
         if (!File.Exists(menuFile)) return false;
 
         var doc = VdfParser.ParseFile(menuFile);
-        var bg = doc.PrimarySection?.FindSection("Background");
-        if (bg == null) return false;
+        var root = doc.PrimarySection;
+        var bg = root?.FindSection("Background");
+        if (root == null || bg == null) return false;
 
+        // Convert to full-viewport ImagePanel so TF2 stretches cleanly without 9-slice distortion
+        bg.SetOrAddProperty("ControlName", "ImagePanel");
+        bg.SetOrAddProperty("xpos", "0");
+        bg.SetOrAddProperty("ypos", "0");
+        bg.SetOrAddProperty("zpos", "-200");
+        bg.SetOrAddProperty("wide", "f0");
+        bg.SetOrAddProperty("tall", "480");
         bg.SetOrAddProperty("visible", "1");
+        bg.SetOrAddProperty("enabled", "1");
+        bg.SetOrAddProperty("scaleImage", "1");
         bg.SetOrAddProperty("image", hudRelativeImageRef);
+
+        // Override seasonal (if_christmas_1, if_halloween_*, if_fullmoon) and aspect (if_wider/if_taller)
+        // sub-blocks so TF2 never swaps the custom PNG back to Smissmas/Halloween artwork in-game.
+        foreach (var cond in bg.Sections)
+        {
+            if (cond.Key.StartsWith("if_wider", StringComparison.OrdinalIgnoreCase) ||
+                cond.Key.StartsWith("if_taller", StringComparison.OrdinalIgnoreCase))
+            {
+                cond.SetOrAddProperty("wide", "f0");
+                cond.SetOrAddProperty("tall", "480");
+                if (cond.FindProperties("image").Any())
+                    cond.SetOrAddProperty("image", hudRelativeImageRef);
+            }
+            else if (cond.Key.StartsWith("if_", StringComparison.OrdinalIgnoreCase))
+            {
+                cond.SetOrAddProperty("image", hudRelativeImageRef);
+            }
+        }
+
+        // Automatically hide cluttered foreground panels so only the user's custom image is visible behind buttons
+        HidePanel(root.FindSection("TFCharacterImage"));
+        HidePanel(root.FindSection("G_FriendsPanel"));
+        HidePanel(root.FindSection("FriendsContainer"));
+
         File.WriteAllText(menuFile, doc.ToText());
+
+        // Clear dark overlay & sidebar wall shader so the custom background isn't dimmed out
+        SetSchemeColorTokenAlphaZero(projectRoot, "G_MainMenuOverlay");
+        SetSchemeColorTokenAlphaZero(projectRoot, "G_MainMenuShader");
         return true;
+    }
+
+    private static void HidePanel(VdfSectionNode? panel)
+    {
+        if (panel == null) return;
+        panel.SetOrAddProperty("visible", "0");
+        panel.SetOrAddProperty("enabled", "0");
+    }
+
+    private static void SetSchemeColorTokenAlphaZero(string projectRoot, string tokenName)
+    {
+        var colorsPath = Path.Combine(projectRoot, "resource", "clientscheme_colors.res");
+        if (!File.Exists(colorsPath)) return;
+        var doc = VdfParser.ParseFile(colorsPath);
+        var colors = doc.PrimarySection?.FindSection("Colors");
+        var prop = colors?.FindProperties(tokenName).FirstOrDefault();
+        if (colors == null || prop == null) return;
+        colors.SetOrAddProperty(prop.Key, "0 0 0 0", prop.Condition);
+        File.WriteAllText(colorsPath, doc.ToText());
     }
 
     public static string SanitizeAssetName(string raw)

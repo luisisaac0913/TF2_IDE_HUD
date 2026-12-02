@@ -142,36 +142,80 @@ public static class HudZonePresetsService
         var root = doc.PrimarySection;
         if (root == null) return (false, "mainmenuoverride.res vacío.");
 
-        var mainHeader = root.FindSection("MainMenuOverride");
+        var menuPanel = root.FindSection("G_MenuPanel");
+        var wallPanel = root.FindSection("G_Wall");
         var bg = root.FindSection("Background");
+        var colorOverlay = root.FindSection("ColorOverlay");
         var rankPanel = root.FindSection("RankModelPanel");
         var rankBorder = root.FindSection("RankBorder");
+        var friendsPanel = root.FindSection("G_FriendsPanel");
         var friends = root.FindSection("FriendsContainer");
+        var characterImg = root.FindSection("TFCharacterImage");
+        var logoImg = root.FindSection("TFLogoImage");
 
         switch (kind)
         {
             case MainMenuPresetKind.ModernMinimal:
-                mainHeader?.SetOrAddProperty("button_x_offset", "-285");
-                mainHeader?.SetOrAddProperty("button_y", "135");
+                if (menuPanel != null)
+                {
+                    menuPanel.SetOrAddProperty("xpos", "c-310");
+                    menuPanel.SetOrAddProperty("ypos", "110");
+                }
+                if (wallPanel != null)
+                {
+                    wallPanel.SetOrAddProperty("visible", "1");
+                    wallPanel.SetOrAddProperty("wide", "160");
+                }
+                friendsPanel?.SetOrAddProperty("visible", "0");
                 friends?.SetOrAddProperty("visible", "0");
+                characterImg?.SetOrAddProperty("visible", "0");
+                logoImg?.SetOrAddProperty("visible", "1");
                 rankPanel?.SetOrAddProperty("visible", "1");
                 rankBorder?.SetOrAddProperty("visible", "1");
-                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 90);
+                colorOverlay?.SetOrAddProperty("paintbackground", "1");
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuShader", 185);
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 70);
                 break;
 
             case MainMenuPresetKind.ClassicFull:
-                mainHeader?.SetOrAddProperty("button_x_offset", "-285");
-                mainHeader?.SetOrAddProperty("button_y", "120");
+                if (menuPanel != null)
+                {
+                    menuPanel.SetOrAddProperty("xpos", "c-310");
+                    menuPanel.SetOrAddProperty("ypos", "80");
+                }
+                friendsPanel?.SetOrAddProperty("visible", "1");
                 friends?.SetOrAddProperty("visible", "1");
-                rankPanel?.SetOrAddProperty("visible", "1");
+                characterImg?.SetOrAddProperty("visible", "1");
+                logoImg?.SetOrAddProperty("visible", "1");
+                rankPanel?.SetOrAddProperty("visible", "0");
                 rankBorder?.SetOrAddProperty("visible", "1");
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuShader", 0);
                 UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 0);
                 break;
 
             case MainMenuPresetKind.CustomBackgroundActive:
-                bg?.SetOrAddProperty("visible", "1");
-                bg?.SetOrAddProperty("enabled", "1");
-                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 65);
+                if (bg != null)
+                {
+                    bg.SetOrAddProperty("ControlName", "ImagePanel");
+                    bg.SetOrAddProperty("xpos", "0");
+                    bg.SetOrAddProperty("ypos", "0");
+                    bg.SetOrAddProperty("wide", "f0");
+                    bg.SetOrAddProperty("tall", "480");
+                    bg.SetOrAddProperty("scaleImage", "1");
+                    bg.SetOrAddProperty("visible", "1");
+                    bg.SetOrAddProperty("enabled", "1");
+                }
+                if (menuPanel != null)
+                {
+                    menuPanel.SetOrAddProperty("xpos", "c-320");
+                    menuPanel.SetOrAddProperty("ypos", "90");
+                }
+                friendsPanel?.SetOrAddProperty("visible", "0");
+                friends?.SetOrAddProperty("visible", "0");
+                characterImg?.SetOrAddProperty("visible", "0");
+                colorOverlay?.SetOrAddProperty("paintbackground", "1");
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuShader", 0);
+                UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", 0);
                 break;
         }
 
@@ -179,8 +223,22 @@ public static class HudZonePresetsService
         return (true, $"Preset Menú Principal '{kind}' aplicado correctamente.");
     }
 
-    public static bool SetMainMenuOverlayOpacity(string projectRoot, int alpha0To255) =>
-        UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", Math.Clamp(alpha0To255, 0, 255));
+    public static bool SetMainMenuOverlayOpacity(string projectRoot, int alpha0To255)
+    {
+        var menuPath = Path.Combine(projectRoot, "resource", "ui", "mainmenuoverride.res");
+        if (File.Exists(menuPath))
+        {
+            var doc = VdfParser.ParseFile(menuPath);
+            var overlay = doc.PrimarySection?.FindSection("ColorOverlay");
+            if (overlay != null)
+            {
+                overlay.SetOrAddProperty("visible", "1");
+                overlay.SetOrAddProperty("paintbackground", "1");
+                File.WriteAllText(menuPath, doc.ToText());
+            }
+        }
+        return UpdateSchemeColorAlpha(projectRoot, "G_MainMenuOverlay", Math.Clamp(alpha0To255, 0, 255));
+    }
 
     public static int ReadMainMenuOverlayOpacity(string projectRoot)
     {
@@ -205,7 +263,7 @@ public static class HudZonePresetsService
         if (!SchemeIndexer.TryParseRgba(prop.Value, out byte r, out byte g, out byte b, out _))
             return false;
 
-        prop.Value = string.Create(CultureInfo.InvariantCulture, $"{r} {g} {b} {alpha}");
+        colors.SetOrAddProperty(prop.Key, string.Create(CultureInfo.InvariantCulture, $"{r} {g} {b} {alpha}"), prop.Condition);
         File.WriteAllText(colorsPath, doc.ToText());
         return true;
     }
